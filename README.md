@@ -1,0 +1,56 @@
+# Payments Ledger and Settlement Service
+
+A double-entry payments ledger built with Java 21, Spring Boot 3, Spring Security, Spring Data JPA, PostgreSQL, Redis, Kafka and Testcontainers.
+
+## Design
+
+- **Double-entry ledger**: each transfer writes one DEBIT and one equal CREDIT in the same PostgreSQL transaction as the balance updates. The service locks both account rows (`SELECT … FOR UPDATE`) in ascending account-ID order, which prevents lost updates, and opposing transfers (A→B and B→A) queue instead of deadlocking. Customer balances can't go negative (a CHECK constraint backs this up). System funding accounts offset deposits, so the sum of all balances is always 0.
+- **Idempotency keys**: the `Idempotency-Key` header is claimed with `INSERT … ON CONFLICT DO NOTHING` on a unique (principal, key) key, and the response is stored in the same transaction.
+  - A retry gets the stored response back, with the header `Idempotent-Replayed: true`.
+  - Reusing a key with a different request body returns 422.
+  - If several requests arrive with the same key at once, the transfer runs exactly once.
+- **Transactional outbox**: events are written to `outbox_events` in the ledger transaction. A relay claims them with `FOR UPDATE SKIP LOCKED`, publishes to Kafka (`acks=all`, idempotent producer) and only then marks them published. A crash between commit and publish can't lose an event; at worst the event is published again.
+- **Settlement**: a Kafka consumer settles each transfer idempotently. A `processed_events` row is written in the same transaction as the settlement, so redelivered events are skipped.
+  - Transient failures are retried with exponential backoff; permanent failures and malformed events go to `ledger.transfers.posted.DLT`, and the transfer is marked `SETTLEMENT_FAILED`.
+  - Offsets are committed per record, so a consumer that stops mid-stream resumes without losing events.
+- **Security and rate limiting**: stateless JWT (HS256). Roles come from the `roles` claim: `USER` can use their own accounts; `ADMIN` can also make deposits and run ledger audits. Each principal gets a Redis token-bucket rate limit, implemented as an atomic Lua script that uses Redis server time. Over the limit, the API returns 429 with `Retry-After`.
+- **Observability**: Actuator and Prometheus metrics (transfers posted, outbox pending/published, settlements, duplicates, rate-limit rejections).
+
+## API
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/accounts` | `{"currency":"USD"}` |
+| GET | `/api/accounts`, `/api/accounts/{id}`, `/api/accounts/{id}/entries` | owner or admin |
+| POST | `/api/accounts/{id}/deposits` | ADMIN, `Idempotency-Key` required |
+| POST | `/api/transfers` | `Idempotency-Key` required; amounts in minor units |
+| GET | `/api/transfers/{id}` | |
+| GET | `/api/admin/ledger/verify` | checks the invariants (balances sum to 0, debits = credits, every balance equals the sum of its entries) |
+| POST | `/auth/token` | development only (`DEV_TOKEN_ENDPOINT=true`) |
+
+## Run
+
+```bash
+docker compose up -d --build
+TOKEN=$(curl -s localhost:8080/auth/token -H 'Content-Type: application/json' \
+  -d '{"subject":"alice","roles":["USER"]}' | jq -r .token)
+curl -s localhost:8080/api/accounts -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"currency":"USD"}'
+```
+
+## Tests
+
+`./mvnw verify` runs 25 tests against real PostgreSQL, Kafka and Redis via Testcontainers (Docker required). The JaCoCo report is written to `target/site/jacoco/`.
+
+- 1,000 concurrent transfers (32 threads) across 10 accounts leave the total balance unchanged, with no overdrafts. The audit stays consistent.
+- 600 opposing transfers A↔B run with no deadlocks.
+- Idempotency: replay, key reuse with a different body, per-caller scoping, 20 concurrent duplicates, and a failed request releasing its key.
+- Outbox/settlement: the happy path, a relay crash before marking events (republish), duplicate injection, transient retries, permanent failures and poison messages going to the DLT, and stopping the consumer mid-stream (150 events, all settled exactly once; caught up about 1.3 s after restart in the test run).
+- Security: missing or forged tokens, cross-user access, and role checks. Rate limiting: burst throttling and a test that concurrent callers can't overdraw a bucket.
+
+Measured in a shared cloud container: **85.9% line coverage**.
+
+## Load test
+
+```bash
+k6 run -e BASE_URL=http://localhost:8080 -e VUS=50 -e DURATION=60s load/transfers.js
+```

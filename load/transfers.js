@@ -1,0 +1,82 @@
+// k6 load test: concurrent idempotent transfers.
+//
+//   k6 run -e BASE_URL=http://localhost:8080 -e VUS=50 -e DURATION=60s load/transfers.js
+//
+// Requires the dev token endpoint (DEV_TOKEN_ENDPOINT=true). Each virtual
+// user gets its own identity and two funded accounts, and moves money back
+// and forth between them with a fresh Idempotency-Key per request.
+import http from 'k6/http';
+import { check } from 'k6';
+import { Counter } from 'k6/metrics';
+
+const BASE = __ENV.BASE_URL || 'http://localhost:8080';
+const VUS = parseInt(__ENV.VUS || '50');
+
+export const options = {
+  scenarios: {
+    transfers: {
+      executor: 'constant-vus',
+      vus: VUS,
+      duration: __ENV.DURATION || '60s',
+    },
+  },
+  thresholds: {
+    http_req_failed: ['rate<0.01'],
+    'http_req_duration{name:transfer}': ['p(95)<200', 'p(99)<500'],
+  },
+  summaryTrendStats: ['avg', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
+};
+
+const transfers = new Counter('transfers_ok');
+
+function token(subject, roles) {
+  const r = http.post(`${BASE}/auth/token`, JSON.stringify({ subject, roles }),
+    { headers: { 'Content-Type': 'application/json' } });
+  return r.json('token');
+}
+
+function headers(tok, key) {
+  const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  if (key) h['Idempotency-Key'] = key;
+  return { headers: h };
+}
+
+function uuid() {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+export function setup() {
+  const admin = token('k6-admin', ['ADMIN']);
+  const users = [];
+  for (let i = 0; i < VUS; i++) {
+    const tok = token(`k6-user-${i}-${Date.now()}`, ['USER']);
+    const accts = [];
+    for (let j = 0; j < 2; j++) {
+      const r = http.post(`${BASE}/api/accounts`, JSON.stringify({ currency: 'USD' }), headers(tok));
+      accts.push(r.json('id'));
+      http.post(`${BASE}/api/accounts/${accts[j]}/deposits`, JSON.stringify({ amount: 1000000000 }),
+        headers(admin, uuid()));
+    }
+    users.push({ tok, accts });
+  }
+  return { users };
+}
+
+export default function (data) {
+  const u = data.users[(__VU - 1) % data.users.length];
+  const dir = Math.random() < 0.5;
+  const body = JSON.stringify({
+    fromAccountId: u.accts[dir ? 0 : 1],
+    toAccountId: u.accts[dir ? 1 : 0],
+    amount: 1 + Math.floor(Math.random() * 1000),
+    currency: 'USD',
+  });
+  const r = http.post(`${BASE}/api/transfers`, body,
+    Object.assign(headers(u.tok, uuid()), { tags: { name: 'transfer' } }));
+  if (check(r, { 'transfer created': (res) => res.status === 201 })) {
+    transfers.add(1);
+  }
+}

@@ -1,0 +1,38 @@
+package io.github.raybeta1.ledger.config;
+
+import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+@ConfigurationProperties(prefix = "ledger")
+public record LedgerProperties(
+        Security security,
+        RateLimit rateLimit,
+        Outbox outbox,
+        Settlement settlement) {
+
+    /**
+     * @param jwtSecret HMAC-SHA256 key, at least 32 bytes
+     * @param devTokenEndpoint expose POST /auth/token to mint tokens (local development only)
+     */
+    public record Security(String jwtSecret, @DefaultValue("false") boolean devTokenEndpoint,
+                           @DefaultValue("PT1H") Duration tokenTtl) {}
+
+    /**
+     * Token bucket per authenticated principal.
+     * @param failOpen allow requests when Redis is unavailable
+     */
+    public record RateLimit(@DefaultValue("true") boolean enabled,
+                            @DefaultValue("200") int capacity,
+                            @DefaultValue("100") double refillPerSecond,
+                            @DefaultValue("true") boolean failOpen) {}
+
+    public record Outbox(@DefaultValue("ledger.transfers.posted") String topic,
+                         @DefaultValue("200") int batchSize,
+                         @DefaultValue("true") boolean relayEnabled) {}
+
+    public record Settlement(@DefaultValue("4") int maxRetries,
+                             @DefaultValue("PT0.2S") Duration initialBackoff,
+                             @DefaultValue("2.0") double backoffMultiplier,
+                             @DefaultValue("PT5S") Duration maxBackoff) {}
+}

@@ -1,0 +1,94 @@
+package io.github.raybeta1.ledger.outbox;
+
+import io.github.raybeta1.ledger.config.LedgerProperties;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Publishes outbox rows to Kafka, then marks them published in the same
+ * database transaction that claimed them.
+ *
+ * <p>If the process dies after Kafka acknowledged a record but before the
+ * database commit, the row stays unpublished and is sent again: delivery is
+ * at-least-once and consumers deduplicate on the event ID header. An event can
+ * never be lost, because it was committed together with the ledger change.
+ */
+@Component
+@ConditionalOnProperty(prefix = "ledger.outbox", name = "relay-enabled", havingValue = "true", matchIfMissing = true)
+public class OutboxRelay {
+
+    public static final String EVENT_ID_HEADER = "event-id";
+    public static final String EVENT_TYPE_HEADER = "event-type";
+    private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
+
+    private final OutboxRepository outbox;
+    private final KafkaTemplate<String, String> kafka;
+    private final TransactionTemplate tx;
+    private final LedgerProperties.Outbox props;
+    private final Counter published;
+
+    public OutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka, TransactionTemplate tx,
+                       LedgerProperties props, MeterRegistry meters) {
+        this.outbox = outbox;
+        this.kafka = kafka;
+        this.tx = tx;
+        this.props = props.outbox();
+        this.published = Counter.builder("ledger.outbox.published").register(meters);
+        Gauge.builder("ledger.outbox.pending", outbox, OutboxRepository::countByPublishedAtIsNull).register(meters);
+    }
+
+    @Scheduled(fixedDelayString = "${ledger.outbox.poll-interval-ms:100}")
+    public void poll() {
+        try {
+            while (relayBatch() == props.batchSize()) {
+                // keep draining while there is a backlog
+            }
+        } catch (RuntimeException e) {
+            log.warn("outbox relay failed, will retry: {}", e.toString());
+        }
+    }
+
+    /** Publishes one batch; returns how many events were published. */
+    public int relayBatch() {
+        Integer n = tx.execute(status -> {
+            List<OutboxEvent> batch = outbox.claimBatch(props.batchSize());
+            List<CompletableFuture<SendResult<String, String>>> sends = new ArrayList<>(batch.size());
+            for (OutboxEvent e : batch) {
+                ProducerRecord<String, String> rec =
+                        new ProducerRecord<>(props.topic(), e.getAggregateId().toString(), e.getPayload());
+                rec.headers().add(EVENT_ID_HEADER, e.getId().toString().getBytes(StandardCharsets.UTF_8));
+                rec.headers().add(EVENT_TYPE_HEADER, e.getEventType().getBytes(StandardCharsets.UTF_8));
+                sends.add(kafka.send(rec));
+            }
+            for (CompletableFuture<SendResult<String, String>> f : sends) {
+                try {
+                    f.get(10, TimeUnit.SECONDS); // acks=all: durable in Kafka before we mark it
+                } catch (Exception ex) {
+                    throw new IllegalStateException("kafka publish failed", ex);
+                }
+            }
+            Instant now = Instant.now();
+            batch.forEach(e -> e.markPublished(now));
+            return batch.size();
+        });
+        int count = n == null ? 0 : n;
+        published.increment(count);
+        return count;
+    }
+}

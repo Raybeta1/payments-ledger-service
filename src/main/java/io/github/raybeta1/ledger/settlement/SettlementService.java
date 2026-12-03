@@ -1,0 +1,83 @@
+package io.github.raybeta1.ledger.settlement;
+
+import io.github.raybeta1.ledger.transfer.Transfer;
+import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import io.github.raybeta1.ledger.transfer.TransferRepository;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Instant;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Idempotent settlement. The (consumer, event ID) row in processed_events is
+ * inserted in the same transaction as the settlement, so a redelivered event
+ * is detected and skipped, and a failed attempt leaves no trace and can be
+ * retried.
+ */
+@Service
+public class SettlementService {
+
+    static final String CONSUMER = "settlement";
+    private static final Logger log = LoggerFactory.getLogger(SettlementService.class);
+
+    private final JdbcTemplate jdbc;
+    private final TransferRepository transfers;
+    private final SettlementRepository settlements;
+    private final SettlementGateway gateway;
+    private final Counter settled;
+    private final Counter duplicates;
+    private final Counter failed;
+
+    public SettlementService(JdbcTemplate jdbc, TransferRepository transfers, SettlementRepository settlements,
+                             SettlementGateway gateway, MeterRegistry meters) {
+        this.jdbc = jdbc;
+        this.transfers = transfers;
+        this.settlements = settlements;
+        this.gateway = gateway;
+        this.settled = Counter.builder("ledger.settlement.settled").register(meters);
+        this.duplicates = Counter.builder("ledger.settlement.duplicates").register(meters);
+        this.failed = Counter.builder("ledger.settlement.failed").register(meters);
+    }
+
+    /** @return true if settled now, false if this event was already processed */
+    @Transactional
+    public boolean settle(TransferPostedEvent event) {
+        int fresh = jdbc.update(
+                "insert into processed_events (consumer, event_id) values (?, ?) on conflict do nothing",
+                CONSUMER, event.eventId());
+        if (fresh == 0) {
+            duplicates.increment();
+            log.debug("duplicate event {} skipped", event.eventId());
+            return false;
+        }
+        Transfer t = transfers.findById(event.transferId())
+                .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
+        if (settlements.findByTransferId(t.getId()).isPresent()) {
+            // Same transfer, different event ID (should not happen, but be safe).
+            duplicates.increment();
+            return false;
+        }
+        String ref = gateway.settle(event);
+        Instant now = Instant.now();
+        t.markSettled(now);
+        settlements.save(new Settlement(UUID.randomUUID(), t.getId(), ref, now));
+        settled.increment();
+        return true;
+    }
+
+    /** Called for events that landed in the dead-letter topic. */
+    @Transactional
+    public void markFailed(UUID transferId) {
+        transfers.findById(transferId).ifPresent(t -> {
+            if (t.markSettlementFailed()) {
+                failed.increment();
+                log.warn("transfer {} marked SETTLEMENT_FAILED", transferId);
+            }
+        });
+    }
+}

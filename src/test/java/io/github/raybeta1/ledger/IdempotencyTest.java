@@ -1,0 +1,112 @@
+package io.github.raybeta1.ledger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+class IdempotencyTest extends IntegrationTest {
+
+    @Test
+    void retryWithSameKeyReplaysOriginalResponse() {
+        String user = uniqueUser("idem");
+        String t = token(user);
+        UUID from = openAccount(t), to = openAccount(t);
+        deposit(from, 1_000);
+        String key = UUID.randomUUID().toString();
+
+        var first = transfer(t, key, from, to, 300);
+        var retry = transfer(t, key, from, to, 300);
+
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(first.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("false");
+        assertThat(retry.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(retry.getBody().get("id")).isEqualTo(first.getBody().get("id"));
+        assertThat(balance(from)).isEqualTo(700); // debited once
+    }
+
+    @Test
+    void sameKeyWithDifferentBodyIsRejected() {
+        String t = token(uniqueUser("idem"));
+        UUID from = openAccount(t), to = openAccount(t);
+        deposit(from, 1_000);
+        String key = UUID.randomUUID().toString();
+        transfer(t, key, from, to, 100);
+
+        var reused = transfer(t, key, from, to, 999);
+
+        assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(balance(from)).isEqualTo(900);
+    }
+
+    @Test
+    void keysAreScopedPerCaller() {
+        String alice = token(uniqueUser("alice")), bob = token(uniqueUser("bob"));
+        UUID a1 = openAccount(alice), a2 = openAccount(alice), b1 = openAccount(bob), b2 = openAccount(bob);
+        deposit(a1, 500);
+        deposit(b1, 500);
+        String shared = "same-key";
+        assertThat(transfer(alice, shared, a1, a2, 50).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(transfer(bob, shared, b1, b2, 70).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(balance(b1)).isEqualTo(430);
+    }
+
+    @Test
+    void concurrentDuplicatesExecuteExactlyOnce() throws Exception {
+        String t = token(uniqueUser("idem"));
+        UUID from = openAccount(t), to = openAccount(t);
+        deposit(from, 1_000);
+        String key = UUID.randomUUID().toString();
+
+        List<Future<ResponseEntity<Map>>> results = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(20)) {
+            for (int i = 0; i < 20; i++) {
+                results.add(pool.submit((Callable<ResponseEntity<Map>>) () -> transfer(t, key, from, to, 250)));
+            }
+        }
+        Set<Object> ids = results.stream().map(f -> {
+            try {
+                var r = f.get();
+                assertThat(r.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                return r.getBody().get("id");
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        }).collect(Collectors.toSet());
+
+        assertThat(ids).hasSize(1);
+        assertThat(balance(from)).isEqualTo(750);
+        assertThat(jdbc.queryForObject("select count(*) from transfers where from_account_id = ?", Long.class, from))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void failedRequestReleasesKey() {
+        String t = token(uniqueUser("idem"));
+        UUID from = openAccount(t), to = openAccount(t);
+        String key = UUID.randomUUID().toString();
+
+        assertThat(transfer(t, key, from, to, 100).getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        deposit(from, 100);
+        assertThat(transfer(t, key, from, to, 100).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    }
+
+    @Test
+    void missingKeyIsBadRequest() {
+        String t = token(uniqueUser("idem"));
+        UUID from = openAccount(t), to = openAccount(t);
+        assertThat(transfer(t, null, from, to, 1).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+}
