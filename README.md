@@ -39,7 +39,7 @@ curl -s localhost:8080/api/accounts -H "Authorization: Bearer $TOKEN" -H 'Conten
 
 ## Tests
 
-`./mvnw verify` runs 25 tests against real PostgreSQL, Kafka and Redis via Testcontainers (Docker required). The JaCoCo report is written to `target/site/jacoco/`.
+Requires Java 21 and Docker. `./mvnw verify` runs 25 tests against real PostgreSQL, Kafka and Redis via Testcontainers (Docker required). The JaCoCo report is written to `target/site/jacoco/`.
 
 - 1,000 concurrent transfers (32 threads) across 10 accounts leave the total balance unchanged, with no overdrafts. The audit stays consistent.
 - 600 opposing transfers A↔B run with no deadlocks.
