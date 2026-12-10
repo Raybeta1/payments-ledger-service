@@ -101,6 +101,9 @@ Measured in a shared cloud container: **85.9% line coverage**.
 
 GitHub Actions runs `./mvnw -B verify` on every push and pull request, on Java 21, and uploads the JaCoCo report as a build artifact (`.github/workflows/ci.yml`).
 
+For a transfer that stays pending or reaches the dead-letter topic, see the
+[settlement troubleshooting runbook](docs/settlement-troubleshooting.md).
+
 ## Load test
 
 ```bash
