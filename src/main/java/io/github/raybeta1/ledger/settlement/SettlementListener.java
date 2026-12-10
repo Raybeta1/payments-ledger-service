@@ -39,15 +39,25 @@ public class SettlementListener {
         try {
             settlement.markFailed(parse(record).transferId());
         } catch (PermanentSettlementException e) {
-            // unparseable poison message: nothing to mark, it stays in the DLT for inspection
+            // Invalid envelope: leave it in the DLT for inspection without updating a transfer.
         }
     }
 
     private TransferPostedEvent parse(ConsumerRecord<String, String> record) {
+        if (record.value() == null) {
+            throw new PermanentSettlementException("missing event payload at offset " + record.offset());
+        }
+
+        TransferPostedEvent event;
         try {
-            return mapper.readValue(record.value(), TransferPostedEvent.class);
+            event = mapper.readValue(record.value(), TransferPostedEvent.class);
         } catch (JsonProcessingException e) {
             throw new PermanentSettlementException("malformed event at offset " + record.offset(), e);
         }
+
+        if (event == null || event.eventId() == null || event.transferId() == null) {
+            throw new PermanentSettlementException("missing event or transfer identifier at offset " + record.offset());
+        }
+        return event;
     }
 }
