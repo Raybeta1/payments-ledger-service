@@ -1,0 +1,54 @@
+package io.github.raybeta1.ledger.settlement;
+
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.raybeta1.ledger.transfer.TransferKind;
+import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import java.time.Instant;
+import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class SettlementListenerTest {
+    private final SettlementService settlement = mock(SettlementService.class);
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private final SettlementListener listener = new SettlementListener(settlement, mapper);
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"null", "{}", "{"})
+    void invalidEnvelopesAreNotRetriedOrSentToTheSettlementService(String payload) {
+        assertThatThrownBy(() -> listener.onTransferPosted(record("posted", payload)))
+                .isInstanceOf(PermanentSettlementException.class)
+                .hasMessageContaining("offset 42");
+        assertThatCode(() -> listener.onDeadLetter(record("posted.DLT", payload)))
+                .doesNotThrowAnyException();
+        verifyNoInteractions(settlement);
+    }
+
+    @Test
+    void validEventsAreDispatchedWithTheirOriginalIdentifiers() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
+                UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+        String payload = mapper.writeValueAsString(event);
+
+        listener.onTransferPosted(record("posted", payload));
+        listener.onDeadLetter(record("posted.DLT", payload));
+
+        verify(settlement).settle(argThat(received -> received.equals(event)));
+        verify(settlement).markFailed(event.transferId());
+    }
+
+    private ConsumerRecord<String, String> record(String topic, String payload) {
+        return new ConsumerRecord<>(topic, 0, 42L, "key", payload);
+    }
+}
