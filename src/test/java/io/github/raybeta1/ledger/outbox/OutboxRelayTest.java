@@ -1,0 +1,51 @@
+package io.github.raybeta1.ledger.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import io.github.raybeta1.ledger.config.LedgerProperties;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.junit.jupiter.api.Test;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class OutboxRelayTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void interruptedPublishWaitRetainsTheSignalAndLeavesTheRowUnpublished() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        var event = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        when(repository.claimBatch(10)).thenReturn(List.of(event));
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(new CompletableFuture<>());
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        try (var meters = new SimpleMeterRegistry()) {
+            var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
+            Thread.currentThread().interrupt();
+            try {
+                assertThatThrownBy(relay::relayBatch)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasCauseInstanceOf(InterruptedException.class);
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(event.getPublishedAt()).isNull();
+                assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
+}

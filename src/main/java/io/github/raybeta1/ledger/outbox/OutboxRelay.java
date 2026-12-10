@@ -9,7 +9,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,8 +28,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>If the process dies after Kafka acknowledged a record but before the
  * database commit, the row stays unpublished and is sent again: delivery is
- * at-least-once and consumers deduplicate on the event ID header. An event can
- * never be lost, because it was committed together with the ledger change.
+ * at-least-once, and consumers deduplicate using the event ID in the payload.
+ * A relay crash cannot remove the durable outbox row.
  */
 @Component
 @ConditionalOnProperty(prefix = "ledger.outbox", name = "relay-enabled", havingValue = "true", matchIfMissing = true)
@@ -79,7 +81,10 @@ public class OutboxRelay {
             for (CompletableFuture<SendResult<String, String>> f : sends) {
                 try {
                     f.get(10, TimeUnit.SECONDS); // acks=all: durable in Kafka before we mark it
-                } catch (Exception ex) {
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("interrupted while waiting for kafka publish", ex);
+                } catch (ExecutionException | TimeoutException ex) {
                     throw new IllegalStateException("kafka publish failed", ex);
                 }
             }
