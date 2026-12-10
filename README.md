@@ -28,14 +28,64 @@ A double-entry payments ledger built with Java 21, Spring Boot 3, Spring Securit
 | GET | `/api/admin/ledger/verify` | checks the invariants (balances sum to 0, debits = credits, every balance equals the sum of its entries) |
 | POST | `/auth/token` | development only (`DEV_TOKEN_ENDPOINT=true`) |
 
-## Run
+## Run a local demo
+
+Requires Docker Compose, Bash, curl and jq. Run this from the repository root.
+Use this stack only on a trusted local machine: the Compose application enables
+the development token endpoint and uses example credentials.
 
 ```bash
 docker compose up -d --build
-TOKEN=$(curl -s localhost:8080/auth/token -H 'Content-Type: application/json' \
-  -d '{"subject":"alice","roles":["USER"]}' | jq -r .token)
-curl -s localhost:8080/api/accounts -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"currency":"USD"}'
+curl -fsS http://localhost:8080/actuator/health
 ```
+
+If health is not ready, wait for startup or check `docker compose logs app`.
+Then run the following block in Bash. It creates two fresh accounts, funds one,
+and retries the same transfer without charging the sender twice.
+
+```bash
+set -euo pipefail
+base=http://localhost:8080
+
+token() {
+  curl -fsS "$base/auth/token" -H 'Content-Type: application/json' \
+    --data "$(jq -nc --arg subject "$1" --arg role "$2" '{subject:$subject,roles:[$role]}')" \
+    | jq -er .token
+}
+user_token=$(token "demo-$(date +%s)-$$" USER)
+admin_token=$(token demo-admin ADMIN)
+
+account() {
+  curl -fsS "$base/api/accounts" -H "Authorization: Bearer $user_token" \
+    -H 'Content-Type: application/json' --data '{"currency":"USD"}' | jq -er .id
+}
+from=$(account)
+to=$(account)
+curl -fsS "$base/api/accounts/$from/deposits" -H "Authorization: Bearer $admin_token" \
+  -H "Idempotency-Key: demo-deposit-$from" -H 'Content-Type: application/json' \
+  --data '{"amount":1000}' >/dev/null
+
+payload=$(jq -nc --arg from "$from" --arg to "$to" \
+  '{fromAccountId:$from,toAccountId:$to,amount:250,currency:"USD"}')
+transfer() {
+  curl -fsS "$base/api/transfers" -H "Authorization: Bearer $user_token" \
+    -H "Idempotency-Key: demo-transfer-$from" -H 'Content-Type: application/json' \
+    --data "$payload" "$@"
+}
+first=$(transfer | jq -er .id)
+retry=$(transfer -D /dev/stderr | jq -er .id)
+test "$first" = "$retry"
+for pair in "$from:750" "$to:250"; do
+  curl -fsS "$base/api/accounts/${pair%:*}" -H "Authorization: Bearer $user_token" \
+    | jq -e --argjson expected "${pair##*:}" '.balance == $expected'
+done
+curl -fsS "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_token" \
+  | jq -e '.consistent == true'
+```
+
+The second response should show `Idempotent-Replayed: true`. Amounts are in
+cents, so the expected balances are $7.50 and $2.50. Stop the local stack with
+`docker compose down` when finished.
 
 ## Tests
 
