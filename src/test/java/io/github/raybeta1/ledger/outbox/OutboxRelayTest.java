@@ -33,7 +33,8 @@ class OutboxRelayTest {
         when(repository.claimBatch(10)).thenReturn(List.of(event));
         when(kafka.send(any(ProducerRecord.class))).thenReturn(new CompletableFuture<>());
         var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
-        try (var meters = new SimpleMeterRegistry()) {
+        var meters = new SimpleMeterRegistry();
+        try {
             var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
             Thread.currentThread().interrupt();
             try {
@@ -46,6 +47,8 @@ class OutboxRelayTest {
             } finally {
                 Thread.interrupted();
             }
+        } finally {
+            meters.close();
         }
     }
 }
