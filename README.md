@@ -28,6 +28,8 @@ A double-entry payments ledger built with Java 21, Spring Boot 3, Spring Securit
 | GET | `/api/admin/ledger/verify` | checks the invariants (balances sum to 0, debits = credits, every balance equals the sum of its entries) |
 | POST | `/auth/token` | development only (`DEV_TOKEN_ENDPOINT=true`) |
 
+For retry and replay behavior, see the [client retry guide](docs/client-retries.md).
+
 ## Run a local demo
 
 Requires Docker Compose, Bash, curl and jq. Run this from the repository root.
