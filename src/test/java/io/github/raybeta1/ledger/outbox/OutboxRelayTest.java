@@ -51,4 +51,35 @@ class OutboxRelayTest {
             meters.close();
         }
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void failedKafkaAcknowledgementLeavesTheWholeBatchUnpublished() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        var first = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        var second = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        when(repository.claimBatch(10)).thenReturn(List.of(first, second));
+        when(kafka.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.completedFuture(null))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker unavailable")));
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        var meters = new SimpleMeterRegistry();
+        try {
+            var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
+            assertThatThrownBy(relay::relayBatch).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("kafka publish failed");
+            assertThat(first.getPublishedAt()).isNull();
+            assertThat(second.getPublishedAt()).isNull();
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            meters.close();
+        }
+    }
 }
