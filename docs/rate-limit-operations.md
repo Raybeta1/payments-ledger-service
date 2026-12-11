@@ -1,0 +1,17 @@
+# Rate limiting during Redis trouble
+
+Traffic above the configured allowance returns HTTP 429 with a whole-second
+`Retry-After` and `X-RateLimit-Remaining`. A Redis failure is different: the
+application has not made an allowance decision.
+
+- With `ledger.rate-limit.fail-open=true` (the default), requests continue
+  without a rate-limit decision. Watch the application warning and Redis
+  availability; the rejection counter does not increase for bypassed requests.
+- With `ledger.rate-limit.fail-open=false`, the application returns HTTP 503
+  instead. It does not attach the throttle retry header or process the request.
+
+Use `ledger_ratelimit_rejected_total` on `/actuator/prometheus` to count actual
+bucket denials, not Redis errors. In a local Compose stack,
+`docker compose logs app redis` helps separate Redis connectivity problems from
+normal throttling. After restoring Redis, check an ordinary authenticated
+request for `X-RateLimit-Remaining` before calling limiter recovery complete.

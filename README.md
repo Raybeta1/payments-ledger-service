@@ -106,6 +106,8 @@ GitHub Actions runs `./mvnw -B verify` on every push and pull request, on Java 2
 For a transfer that stays pending or reaches the dead-letter topic, see the
 [settlement troubleshooting runbook](docs/settlement-troubleshooting.md).
 
+For Redis outages and throttle signals, see the [rate-limit runbook](docs/rate-limit-operations.md).
+
 ## Load test
 
 ```bash
