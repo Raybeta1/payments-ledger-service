@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -108,5 +109,20 @@ class IdempotencyTest extends IntegrationTest {
         String t = token(uniqueUser("idem"));
         UUID from = openAccount(t), to = openAccount(t);
         assertThat(transfer(t, null, from, to, 1).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void onePrincipalCannotReuseADepositKeyForATransfer() {
+        String admin = adminToken();
+        UUID from = openAccount(admin), to = openAccount(admin);
+        String key = UUID.randomUUID().toString();
+        var deposit = call(HttpMethod.POST, "/api/accounts/" + from + "/deposits", admin,
+                Map.of("amount", 300), key);
+        assertThat(deposit.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        var rejected = transfer(admin, key, from, to, 100);
+        assertThat(rejected.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(rejected.getBody().get("type")).isEqualTo("https://ledger.example/problems/idempotency-key-reused");
+        assertThat(balance(from)).isEqualTo(300);
+        assertThat(balance(to)).isZero();
     }
 }
