@@ -28,6 +28,8 @@ A double-entry payments ledger built with Java 21, Spring Boot 3, Spring Securit
 | GET | `/api/admin/ledger/verify` | checks the invariants (balances sum to 0, debits = credits, every balance equals the sum of its entries) |
 | POST | `/auth/token` | development only (`DEV_TOKEN_ENDPOINT=true`) |
 
+For retry and replay behavior, see the [client retry guide](docs/client-retries.md).
+
 ## Run a local demo
 
 Requires Docker Compose, Bash, curl and jq. Run this from the repository root.
@@ -89,7 +91,21 @@ cents, so the expected balances are $7.50 and $2.50. Stop the local stack with
 
 ## Tests
 
-Requires Java 21 and Docker. `./mvnw verify` runs 25 tests against real PostgreSQL, Kafka and Redis via Testcontainers (Docker required). The JaCoCo report is written to `target/site/jacoco/`.
+Run the full suite with Java 21 and a running Docker daemon:
+
+```bash
+./mvnw -B verify
+```
+
+Integration tests start PostgreSQL, Kafka and Redis with Testcontainers; do not
+start Compose for them. For a focused run without Docker:
+
+```bash
+./mvnw -B -Dtest=AccountTest,LedgerAuditControllerTest,OutboxRelayTest,RateLimitAvailabilityTest test
+```
+
+Surefire reports are in `target/surefire-reports/`; the `verify` phase produces
+`target/site/jacoco/index.html`.
 
 - 1,000 concurrent transfers (32 threads) across 10 accounts leave the total balance unchanged, with no overdrafts. The audit stays consistent.
 - 600 opposing transfers A↔B run with no deadlocks.
@@ -97,12 +113,12 @@ Requires Java 21 and Docker. `./mvnw verify` runs 25 tests against real PostgreS
 - Outbox/settlement: the happy path, a relay crash before marking events (republish), duplicate injection, transient retries, permanent failures and poison messages going to the DLT, and stopping the consumer mid-stream (150 events, all settled exactly once; caught up about 1.3 s after restart in the test run).
 - Security: missing or forged tokens, cross-user access, and role checks. Rate limiting: burst throttling and a test that concurrent callers can't overdraw a bucket.
 
-Measured in a shared cloud container: **85.9% line coverage**.
-
 GitHub Actions runs `./mvnw -B verify` on every push and pull request, on Java 21, and uploads the JaCoCo report as a build artifact (`.github/workflows/ci.yml`).
 
 For a transfer that stays pending or reaches the dead-letter topic, see the
 [settlement troubleshooting runbook](docs/settlement-troubleshooting.md).
+
+For Redis outages and throttle signals, see the [rate-limit runbook](docs/rate-limit-operations.md).
 
 ## Load test
 

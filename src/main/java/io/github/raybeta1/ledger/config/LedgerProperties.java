@@ -29,7 +29,13 @@ public record LedgerProperties(
 
     public record Outbox(@DefaultValue("ledger.transfers.posted") String topic,
                          @DefaultValue("200") int batchSize,
-                         @DefaultValue("true") boolean relayEnabled) {}
+                         @DefaultValue("true") boolean relayEnabled) {
+        public Outbox {
+            if (batchSize < 1) {
+                throw new IllegalArgumentException("ledger.outbox.batch-size must be positive");
+            }
+        }
+    }
 
     public record Settlement(@DefaultValue("4") int maxRetries,
                              @DefaultValue("PT0.2S") Duration initialBackoff,

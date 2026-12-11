@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.raybeta1.ledger.outbox.OutboxRelay;
 import io.github.raybeta1.ledger.security.Caller;
 import io.github.raybeta1.ledger.settlement.SettlementListener;
+import io.github.raybeta1.ledger.settlement.SettlementService;
 import io.github.raybeta1.ledger.transfer.TransferAppService;
 import io.github.raybeta1.ledger.transfer.TransferDtos.TransferRequest;
 import io.github.raybeta1.ledger.transfer.TransferKind;
@@ -32,6 +33,7 @@ class SettlementTest extends IntegrationTest {
     @Autowired KafkaListenerEndpointRegistry registry;
     @Autowired TransferAppService transfers;
     @Autowired OutboxRelay relay;
+    @Autowired SettlementService settlement;
     @Autowired ObjectMapper mapper;
 
     private UUID[] fundedPair(long amount) {
@@ -85,6 +87,22 @@ class SettlementTest extends IntegrationTest {
         await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10))
                 .until(() -> settlementCount(id) == 1);
         assertThat(gateway.attempts.get(id).get()).isEqualTo(1);
+    }
+
+    @Test
+    void aSecondEventIdDoesNotSettleTheSameTransferAgain() {
+        UUID[] p = fundedPair(1_000);
+        UUID id = post(p[0], p[1], 70);
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
+
+        UUID duplicateId = UUID.randomUUID();
+        var duplicate = new TransferPostedEvent(duplicateId, id, TransferKind.TRANSFER,
+                p[0], p[1], 70, "USD", Instant.now());
+        assertThat(settlement.settle(duplicate)).isFalse();
+        assertThat(settlementCount(id)).isEqualTo(1);
+        assertThat(gateway.attempts.get(id).get()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from processed_events where event_id = ?",
+                Long.class, duplicateId)).isEqualTo(1);
     }
 
     @Test

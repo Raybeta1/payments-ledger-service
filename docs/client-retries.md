@@ -1,0 +1,19 @@
+# Retrying a payment safely
+
+Generate one idempotency key for each logical transfer or deposit. Record the key
+with the caller, request payload and target before sending the first request.
+Both write routes share a key namespace per caller. A deposit key also covers
+the destination account, not just the amount.
+
+| Response or symptom | What the client should do |
+|---|---|
+| Timeout or connection loss | Retry with the original caller, key and request. A missing response does not prove that nothing posted. |
+| HTTP 201 with `Idempotent-Replayed: true` | Reuse the returned transfer ID. This is the original response, not a new posting. |
+| HTTP 409 concurrent update conflict | Back off and send the same request with the same key. |
+| HTTP 429 | Wait for `Retry-After` before trying the same request again. |
+| HTTP 422, `idempotency-key-reused` | Do not retry a modified payload with that key. Reconcile the original logical operation. |
+| HTTP 422, `insufficient-funds` | The posting did not complete. The failed transaction released the key; retry only if the same operation is still intended. |
+
+For current settlement status, read `GET /api/transfers/{id}`. A replay can
+still show `POSTED` even after the current state has changed to `SETTLED`.
+Avoid submitting another payment to check whether the first one settled.

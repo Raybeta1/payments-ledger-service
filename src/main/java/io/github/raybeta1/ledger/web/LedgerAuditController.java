@@ -1,5 +1,6 @@
 package io.github.raybeta1.ledger.web;
 
+import java.math.BigDecimal;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +18,7 @@ public class LedgerAuditController {
      * @param accountsOutOfBalance   accounts whose cached balance differs from the sum of their entries
      * @param unbalancedTransfers    transfers whose entries are not exactly one debit and one equal credit
      */
-    public record LedgerReport(long totalBalance, long totalDebits, long totalCredits, long accountsOutOfBalance,
+    public record LedgerReport(BigDecimal totalBalance, BigDecimal totalDebits, BigDecimal totalCredits, long accountsOutOfBalance,
                                long unbalancedTransfers, boolean consistent) {}
 
     private final JdbcTemplate jdbc;
@@ -29,11 +30,11 @@ public class LedgerAuditController {
     @GetMapping("/api/admin/ledger/verify")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ) // one consistent snapshot
     public LedgerReport verify() {
-        long total = jdbc.queryForObject("select coalesce(sum(balance), 0) from accounts", Long.class);
-        long debits = jdbc.queryForObject(
-                "select coalesce(sum(amount), 0) from ledger_entries where direction = 'DEBIT'", Long.class);
-        long credits = jdbc.queryForObject(
-                "select coalesce(sum(amount), 0) from ledger_entries where direction = 'CREDIT'", Long.class);
+        BigDecimal total = jdbc.queryForObject("select coalesce(sum(balance), 0) from accounts", BigDecimal.class);
+        BigDecimal debits = jdbc.queryForObject(
+                "select coalesce(sum(amount), 0) from ledger_entries where direction = 'DEBIT'", BigDecimal.class);
+        BigDecimal credits = jdbc.queryForObject(
+                "select coalesce(sum(amount), 0) from ledger_entries where direction = 'CREDIT'", BigDecimal.class);
         long badAccounts = jdbc.queryForObject("""
                 select count(*) from accounts a
                 where a.balance <> coalesce((select sum(case when e.direction = 'CREDIT' then e.amount else -e.amount end)
@@ -45,7 +46,7 @@ public class LedgerAuditController {
                    or (select coalesce(sum(case when e.direction = 'CREDIT' then e.amount else -e.amount end), 0)
                        from ledger_entries e where e.transfer_id = t.id) <> 0
                 """, Long.class);
-        boolean ok = total == 0 && debits == credits && badAccounts == 0 && badTransfers == 0;
+        boolean ok = total.signum() == 0 && debits.compareTo(credits) == 0 && badAccounts == 0 && badTransfers == 0;
         return new LedgerReport(total, debits, credits, badAccounts, badTransfers, ok);
     }
 }

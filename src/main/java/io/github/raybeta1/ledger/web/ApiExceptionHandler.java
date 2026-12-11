@@ -1,5 +1,6 @@
 package io.github.raybeta1.ledger.web;
 
+import io.github.raybeta1.ledger.account.BalanceLimitExceededException;
 import io.github.raybeta1.ledger.account.InsufficientFundsException;
 import io.github.raybeta1.ledger.idempotency.IdempotencyKeyReusedException;
 import java.net.URI;
@@ -20,6 +21,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         p.setType(URI.create("https://ledger.example/problems/" + type));
         p.setTitle(type.replace('-', ' '));
         return p;
+    }
+
+    @ExceptionHandler(BalanceLimitExceededException.class)
+    ProblemDetail balanceLimit(BalanceLimitExceededException e) {
+        return problem(HttpStatus.UNPROCESSABLE_ENTITY, "balance-limit-exceeded", e.getMessage());
     }
 
     @ExceptionHandler(InsufficientFundsException.class)

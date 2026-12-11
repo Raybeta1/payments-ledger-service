@@ -16,6 +16,9 @@ public class SimulatedSettlementGateway implements SettlementGateway {
     private final double transientFailureRate;
 
     public SimulatedSettlementGateway(@Value("${ledger.settlement.simulated-failure-rate:0.0}") double rate) {
+        if (!Double.isFinite(rate) || rate < 0 || rate > 1) {
+            throw new IllegalArgumentException("ledger.settlement.simulated-failure-rate must be between 0 and 1");
+        }
         this.transientFailureRate = rate;
     }
 

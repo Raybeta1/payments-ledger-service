@@ -32,7 +32,22 @@ const transfers = new Counter('transfers_ok');
 function token(subject, roles) {
   const r = http.post(`${BASE}/auth/token`, JSON.stringify({ subject, roles }),
     { headers: { 'Content-Type': 'application/json' } });
-  return r.json('token');
+  expectStatus(r, 200, "mint development token");
+  return requiredString(r, 'token', "mint development token");
+}
+
+function expectStatus(response, expected, step) {
+  if (response.status !== expected) {
+    throw new Error(`${step}: expected HTTP ${expected}, got ${response.status}`);
+  }
+}
+
+function requiredString(response, field, step) {
+  const value = response.json(field);
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`${step}: missing ${field}`);
+  }
+  return value;
 }
 
 function headers(tok, key) {
@@ -56,9 +71,12 @@ export function setup() {
     const accts = [];
     for (let j = 0; j < 2; j++) {
       const r = http.post(`${BASE}/api/accounts`, JSON.stringify({ currency: 'USD' }), headers(tok));
-      accts.push(r.json('id'));
-      http.post(`${BASE}/api/accounts/${accts[j]}/deposits`, JSON.stringify({ amount: 1000000000 }),
+      const step = `VU ${i + 1} account ${j + 1}`;
+      expectStatus(r, 201, `create ${step}`);
+      accts.push(requiredString(r, 'id', `create ${step}`));
+      const deposit = http.post(`${BASE}/api/accounts/${accts[j]}/deposits`, JSON.stringify({ amount: 1000000000 }),
         headers(admin, uuid()));
+      expectStatus(deposit, 201, `fund ${step}`);
     }
     users.push({ tok, accts });
   }
