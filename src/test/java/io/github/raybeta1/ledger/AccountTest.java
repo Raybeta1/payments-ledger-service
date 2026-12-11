@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.raybeta1.ledger.account.Account;
 import io.github.raybeta1.ledger.account.AccountType;
 import io.github.raybeta1.ledger.account.InsufficientFundsException;
+import io.github.raybeta1.ledger.account.BalanceLimitExceededException;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -27,5 +28,19 @@ class AccountTest {
         Account a = new Account(UUID.randomUUID(), "SYSTEM:FUNDING", "USD", AccountType.SYSTEM);
         a.debit(500);
         assertThat(a.getBalance()).isEqualTo(-500);
+    }
+
+    @Test
+    void balanceNeverWrapsAtLongBoundaries() {
+        Account user = new Account(UUID.randomUUID(), "owner", "USD", AccountType.USER);
+        user.credit(Long.MAX_VALUE);
+        assertThatThrownBy(() -> user.credit(1)).isInstanceOf(BalanceLimitExceededException.class);
+        assertThat(user.getBalance()).isEqualTo(Long.MAX_VALUE);
+
+        Account funding = new Account(UUID.randomUUID(), "funding", "USD", AccountType.SYSTEM);
+        funding.debit(Long.MAX_VALUE);
+        funding.debit(1);
+        assertThatThrownBy(() -> funding.debit(1)).isInstanceOf(BalanceLimitExceededException.class);
+        assertThat(funding.getBalance()).isEqualTo(Long.MIN_VALUE);
     }
 }

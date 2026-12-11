@@ -47,11 +47,19 @@ public class Account {
         if (type == AccountType.USER && balance < amount) {
             throw new InsufficientFundsException(id, balance, amount);
         }
-        balance -= amount;
+        try {
+            balance = Math.subtractExact(balance, amount);
+        } catch (ArithmeticException e) {
+            throw new BalanceLimitExceededException();
+        }
     }
 
     public void credit(long amount) {
-        balance += amount;
+        try {
+            balance = Math.addExact(balance, amount);
+        } catch (ArithmeticException e) {
+            throw new BalanceLimitExceededException();
+        }
     }
 
     public UUID getId() { return id; }
