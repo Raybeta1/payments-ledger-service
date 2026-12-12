@@ -116,6 +116,17 @@ class SettlementTest extends IntegrationTest {
     }
 
     @Test
+    void transientRetryExhaustionFailsSettlementWithoutReversingTheLedger() {
+        UUID[] p = fundedPair(10_000);
+        UUID id = post(p[0], p[1], ControllableSettlementGateway.TIMEOUT_AMOUNT);
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLEMENT_FAILED"));
+        assertThat(gateway.attempts.get(id).get()).isEqualTo(4); // initial attempt plus three configured retries
+        assertThat(settlementCount(id)).isZero();
+        assertThat(balance(p[0])).isEqualTo(10_000 - ControllableSettlementGateway.TIMEOUT_AMOUNT);
+        assertThat(balance(p[1])).isEqualTo(ControllableSettlementGateway.TIMEOUT_AMOUNT);
+    }
+
+    @Test
     void permanentFailureGoesToDeadLetterTopic() {
         UUID[] p = fundedPair(10_000);
         UUID id = post(p[0], p[1], ControllableSettlementGateway.PERMANENT_FAILURE_AMOUNT);

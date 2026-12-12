@@ -19,6 +19,8 @@ public class ControllableSettlementGateway implements SettlementGateway {
     public static final long PERMANENT_FAILURE_AMOUNT = 4_041;
     /** Transfers of this amount fail transiently twice, then succeed. */
     public static final long FLAKY_AMOUNT = 5_031;
+    /** Transfers of this amount exhaust their transient retries. */
+    public static final long TIMEOUT_AMOUNT = 6_113;
 
     public final Map<UUID, AtomicInteger> attempts = new ConcurrentHashMap<>();
     public volatile long delayMillis;
@@ -29,7 +31,7 @@ public class ControllableSettlementGateway implements SettlementGateway {
         if (e.amount() == PERMANENT_FAILURE_AMOUNT) {
             throw new PermanentSettlementException("card network rejected transfer " + e.transferId());
         }
-        if (e.amount() == FLAKY_AMOUNT && attempt <= 2) {
+        if (e.amount() == TIMEOUT_AMOUNT || (e.amount() == FLAKY_AMOUNT && attempt <= 2)) {
             throw new TransientSettlementException("gateway timeout (attempt " + attempt + ")");
         }
         if (delayMillis > 0) {
