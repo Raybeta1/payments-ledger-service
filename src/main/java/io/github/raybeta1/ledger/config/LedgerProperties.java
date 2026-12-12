@@ -25,7 +25,13 @@ public record LedgerProperties(
     public record RateLimit(@DefaultValue("true") boolean enabled,
                             @DefaultValue("200") int capacity,
                             @DefaultValue("100") double refillPerSecond,
-                            @DefaultValue("true") boolean failOpen) {}
+                            @DefaultValue("true") boolean failOpen) {
+        public RateLimit {
+            if (enabled && (capacity < 1 || !Double.isFinite(refillPerSecond) || refillPerSecond <= 0)) {
+                throw new IllegalArgumentException("enabled ledger.rate-limit requires positive capacity and refill rate");
+            }
+        }
+    }
 
     public record Outbox(@DefaultValue("ledger.transfers.posted") String topic,
                          @DefaultValue("200") int batchSize,
