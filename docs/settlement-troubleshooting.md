@@ -24,3 +24,24 @@ A successful transfer response confirms that the ledger posted the transfer. It 
 - This demo has no manual settlement replay API. Diagnose before replaying messages or creating a replacement transfer; don't edit posted ledger rows to make a dashboard look healthy.
 
 Start with the [local demo](../README.md#run-a-local-demo) to reproduce a healthy transfer and an idempotent retry.
+
+## Recovery after broker or worker interruptions
+
+First separate three cases: an unpublished outbox row, a reported consumer
+backlog, or a transfer already in a terminal state. When the broker returns,
+outbox publication and consumer catch-up are automatic. Compare the trend in
+the pending count and the live transfer state before intervening.
+
+A DLT delivery can mark a still-posted transfer failed. It does not reverse
+its debit and credit. A later event for an already terminal transfer is
+not a recovery mechanism, even with a fresh event ID. Investigate the cause
+and reconcile external settlement separately; do not create a replacement
+payment unless it is a distinct, authorized operation.
+
+The test suite exercises both cases: a temporarily failing gateway that
+eventually settles, and a gateway that exhausts its retries and leaves the
+original posting intact. Run them together locally with Docker available:
+
+```sh
+./mvnw -B '-Dtest=SettlementTest#transientFailuresAreRetriedWithBackoff+transientRetryExhaustionFailsSettlementWithoutReversingTheLedger' test
+```
