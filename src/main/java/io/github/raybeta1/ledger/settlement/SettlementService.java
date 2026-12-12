@@ -3,6 +3,7 @@ package io.github.raybeta1.ledger.settlement;
 import io.github.raybeta1.ledger.transfer.Transfer;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
 import io.github.raybeta1.ledger.transfer.TransferRepository;
+import io.github.raybeta1.ledger.transfer.TransferStatus;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
@@ -44,7 +45,7 @@ public class SettlementService {
         this.failed = Counter.builder("ledger.settlement.failed").register(meters);
     }
 
-    /** @return true if settled now, false if this event was already processed */
+    /** @return true if settled now, false if this event or transfer is already terminal */
     @Transactional
     public boolean settle(TransferPostedEvent event) {
         int fresh = jdbc.update(
@@ -55,10 +56,10 @@ public class SettlementService {
             log.debug("duplicate event {} skipped", event.eventId());
             return false;
         }
-        Transfer t = transfers.findById(event.transferId())
+        Transfer t = transfers.findByIdForUpdate(event.transferId())
                 .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
-        if (settlements.findByTransferId(t.getId()).isPresent()) {
-            // Same transfer, different event ID (should not happen, but be safe).
+        if (t.getStatus() != TransferStatus.POSTED || settlements.findByTransferId(t.getId()).isPresent()) {
+            // A different event ID can still refer to a transfer that is already terminal.
             duplicates.increment();
             return false;
         }
@@ -73,7 +74,7 @@ public class SettlementService {
     /** Called for events that landed in the dead-letter topic. */
     @Transactional
     public void markFailed(UUID transferId) {
-        transfers.findById(transferId).ifPresent(t -> {
+        transfers.findByIdForUpdate(transferId).ifPresent(t -> {
             if (t.markSettlementFailed()) {
                 failed.increment();
                 log.warn("transfer {} marked SETTLEMENT_FAILED", transferId);

@@ -125,4 +125,20 @@ class IdempotencyTest extends IntegrationTest {
         assertThat(balance(from)).isEqualTo(300);
         assertThat(balance(to)).isZero();
     }
+
+    @Test
+    void enforcesKeyLengthBeforePostingButAcceptsTheInclusiveBoundary() {
+        String token = token(uniqueUser("idem-limit"));
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 100);
+        String largestKey = "a".repeat(128);
+
+        assertThat(transfer(token, largestKey + "x", from, to, 10).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(balance(from)).isEqualTo(100);
+        assertThat(transfer(token, largestKey, from, to, 10).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(transfer(token, largestKey, from, to, 10).getHeaders().getFirst("Idempotent-Replayed"))
+                .isEqualTo("true");
+        assertThat(balance(from)).isEqualTo(90);
+    }
 }

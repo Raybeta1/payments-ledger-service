@@ -16,7 +16,13 @@ public record LedgerProperties(
      * @param devTokenEndpoint expose POST /auth/token to mint tokens (local development only)
      */
     public record Security(String jwtSecret, @DefaultValue("false") boolean devTokenEndpoint,
-                           @DefaultValue("PT1H") Duration tokenTtl) {}
+                           @DefaultValue("PT1H") Duration tokenTtl) {
+        public Security {
+            if (tokenTtl == null || tokenTtl.isZero() || tokenTtl.isNegative()) {
+                throw new IllegalArgumentException("ledger.security.token-ttl must be positive");
+            }
+        }
+    }
 
     /**
      * Token bucket per authenticated principal.
@@ -25,12 +31,21 @@ public record LedgerProperties(
     public record RateLimit(@DefaultValue("true") boolean enabled,
                             @DefaultValue("200") int capacity,
                             @DefaultValue("100") double refillPerSecond,
-                            @DefaultValue("true") boolean failOpen) {}
+                            @DefaultValue("true") boolean failOpen) {
+        public RateLimit {
+            if (enabled && (capacity < 1 || !Double.isFinite(refillPerSecond) || refillPerSecond <= 0)) {
+                throw new IllegalArgumentException("enabled ledger.rate-limit requires positive capacity and refill rate");
+            }
+        }
+    }
 
     public record Outbox(@DefaultValue("ledger.transfers.posted") String topic,
                          @DefaultValue("200") int batchSize,
                          @DefaultValue("true") boolean relayEnabled) {
         public Outbox {
+            if (topic == null || topic.isBlank()) {
+                throw new IllegalArgumentException("ledger.outbox.topic must not be blank");
+            }
             if (batchSize < 1) {
                 throw new IllegalArgumentException("ledger.outbox.batch-size must be positive");
             }
@@ -40,5 +55,19 @@ public record LedgerProperties(
     public record Settlement(@DefaultValue("4") int maxRetries,
                              @DefaultValue("PT0.2S") Duration initialBackoff,
                              @DefaultValue("2.0") double backoffMultiplier,
-                             @DefaultValue("PT5S") Duration maxBackoff) {}
+                             @DefaultValue("PT5S") Duration maxBackoff) {
+        public Settlement {
+            if (maxRetries < 0) {
+                throw new IllegalArgumentException("ledger.settlement.max-retries cannot be negative");
+            }
+            if (initialBackoff == null || maxBackoff == null
+                    || initialBackoff.compareTo(Duration.ofMillis(1)) < 0
+                    || maxBackoff.compareTo(initialBackoff) < 0) {
+                throw new IllegalArgumentException("ledger.settlement backoff requires 1ms <= initial <= maximum");
+            }
+            if (!Double.isFinite(backoffMultiplier) || backoffMultiplier < 1) {
+                throw new IllegalArgumentException("ledger.settlement.backoff-multiplier must be finite and at least 1");
+            }
+        }
+    }
 }

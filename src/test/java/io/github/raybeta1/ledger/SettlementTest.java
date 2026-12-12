@@ -116,6 +116,17 @@ class SettlementTest extends IntegrationTest {
     }
 
     @Test
+    void transientRetryExhaustionFailsSettlementWithoutReversingTheLedger() {
+        UUID[] p = fundedPair(10_000);
+        UUID id = post(p[0], p[1], ControllableSettlementGateway.TIMEOUT_AMOUNT);
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLEMENT_FAILED"));
+        assertThat(gateway.attempts.get(id).get()).isEqualTo(4); // initial attempt plus three configured retries
+        assertThat(settlementCount(id)).isZero();
+        assertThat(balance(p[0])).isEqualTo(10_000 - ControllableSettlementGateway.TIMEOUT_AMOUNT);
+        assertThat(balance(p[1])).isEqualTo(ControllableSettlementGateway.TIMEOUT_AMOUNT);
+    }
+
+    @Test
     void permanentFailureGoesToDeadLetterTopic() {
         UUID[] p = fundedPair(10_000);
         UUID id = post(p[0], p[1], ControllableSettlementGateway.PERMANENT_FAILURE_AMOUNT);
@@ -123,6 +134,12 @@ class SettlementTest extends IntegrationTest {
         await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLEMENT_FAILED"));
         assertThat(gateway.attempts.get(id).get()).isEqualTo(1); // not retried
         assertThat(settlementCount(id)).isZero();
+        // Another delivery cannot execute a gateway call for a terminal transfer.
+        UUID replayId = UUID.randomUUID();
+        assertThat(settlement.settle(new TransferPostedEvent(replayId, id, TransferKind.TRANSFER,
+                p[0], p[1], ControllableSettlementGateway.PERMANENT_FAILURE_AMOUNT, "USD", Instant.now()))).isFalse();
+        assertThat(gateway.attempts.get(id).get()).isEqualTo(1);
+        assertThat(status(id)).isEqualTo("SETTLEMENT_FAILED");
         // The ledger postings stay; settlement failure is a separate state.
         assertThat(balance(p[1])).isEqualTo(ControllableSettlementGateway.PERMANENT_FAILURE_AMOUNT);
     }

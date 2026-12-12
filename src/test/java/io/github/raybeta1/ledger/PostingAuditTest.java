@@ -1,0 +1,39 @@
+package io.github.raybeta1.ledger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.raybeta1.ledger.web.LedgerAuditController;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class PostingAuditTest extends IntegrationTest {
+    @Autowired LedgerAuditController audit;
+    @Autowired PlatformTransactionManager transactions;
+
+    @Test
+    void auditRejectsPostingsThatDoNotMatchTheTransferAmount() {
+        String token = token(uniqueUser("audit-amount"));
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 500);
+        var posted = transfer(token, UUID.randomUUID().toString(), from, to, 100);
+        assertThat(posted.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        UUID id = UUID.fromString((String) posted.getBody().get("id"));
+
+        var fixture = new TransactionTemplate(transactions);
+        fixture.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        fixture.executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            assertThat(audit.verify().consistent()).isTrue();
+            jdbc.update("update transfers set amount = ? where id = ?", 110L, id);
+            var report = audit.verify();
+            assertThat(report.accountsOutOfBalance()).isZero();
+            assertThat(report.unbalancedTransfers()).isEqualTo(1);
+            assertThat(report.consistent()).isFalse();
+        });
+    }
+}
