@@ -29,6 +29,7 @@ A double-entry payments ledger built with Java 21, Spring Boot 3, Spring Securit
 | POST | `/auth/token` | development only (`DEV_TOKEN_ENDPOINT=true`) |
 
 For retry and replay behavior, see the [client retry guide](docs/client-retries.md).
+For the accounting checks and report fields, see [reading the ledger audit](docs/ledger-audit.md).
 
 ## Run a local demo
 
