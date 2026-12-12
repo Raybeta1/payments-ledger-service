@@ -16,7 +16,13 @@ public record LedgerProperties(
      * @param devTokenEndpoint expose POST /auth/token to mint tokens (local development only)
      */
     public record Security(String jwtSecret, @DefaultValue("false") boolean devTokenEndpoint,
-                           @DefaultValue("PT1H") Duration tokenTtl) {}
+                           @DefaultValue("PT1H") Duration tokenTtl) {
+        public Security {
+            if (tokenTtl == null || tokenTtl.isZero() || tokenTtl.isNegative()) {
+                throw new IllegalArgumentException("ledger.security.token-ttl must be positive");
+            }
+        }
+    }
 
     /**
      * Token bucket per authenticated principal.
