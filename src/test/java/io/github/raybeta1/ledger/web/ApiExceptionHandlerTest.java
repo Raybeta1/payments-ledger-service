@@ -2,6 +2,7 @@ package io.github.raybeta1.ledger.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.raybeta1.ledger.account.BalanceLimitExceededException;
 import io.github.raybeta1.ledger.account.InsufficientFundsException;
 import io.github.raybeta1.ledger.idempotency.IdempotencyKeyReusedException;
 import java.net.URI;
@@ -27,5 +28,13 @@ class ApiExceptionHandlerTest {
         var conflict = handler.conflict(new PessimisticLockingFailureException("internal lock diagnostic"));
         assertThat(conflict.getStatus()).isEqualTo(409);
         assertThat(conflict.getDetail()).isEqualTo("concurrent update conflict, retry the request");
+    }
+
+    @Test
+    void balanceRangeErrorsAreNotReportedAsRetryableConflicts() {
+        var result = handler.balanceLimit(new BalanceLimitExceededException());
+        assertThat(result.getStatus()).isEqualTo(422);
+        assertThat(result.getType()).isEqualTo(URI.create("https://ledger.example/problems/balance-limit-exceeded"));
+        assertThat(result.getDetail()).contains("balance range");
     }
 }
