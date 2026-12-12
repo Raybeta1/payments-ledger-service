@@ -16,7 +16,7 @@ public class LedgerAuditController {
      * @param totalDebits            sum of all DEBIT entries
      * @param totalCredits           sum of all CREDIT entries; equals totalDebits
      * @param accountsOutOfBalance   accounts whose cached balance differs from the sum of their entries
-     * @param unbalancedTransfers    transfers whose entries are not exactly one debit and one equal credit
+     * @param unbalancedTransfers    transfers without the expected debit and credit accounts or amounts
      */
     public record LedgerReport(BigDecimal totalBalance, BigDecimal totalDebits, BigDecimal totalCredits, long accountsOutOfBalance,
                                long unbalancedTransfers, boolean consistent) {}
@@ -42,9 +42,16 @@ public class LedgerAuditController {
                 """, Long.class);
         long badTransfers = jdbc.queryForObject("""
                 select count(*) from transfers t
-                where (select count(*) from ledger_entries e where e.transfer_id = t.id) <> 2
-                   or (select coalesce(sum(case when e.direction = 'CREDIT' then e.amount else -e.amount end), 0)
-                       from ledger_entries e where e.transfer_id = t.id) <> 0
+                where exists (
+                    select 1
+                    from ledger_entries e
+                    where e.transfer_id = t.id
+                    having count(*) <> 2
+                        or count(*) filter (where e.direction = 'DEBIT' and e.account_id = t.from_account_id
+                                            and e.amount = t.amount) <> 1
+                        or count(*) filter (where e.direction = 'CREDIT' and e.account_id = t.to_account_id
+                                            and e.amount = t.amount) <> 1
+                )
                 """, Long.class);
         boolean ok = total.signum() == 0 && debits.compareTo(credits) == 0 && badAccounts == 0 && badTransfers == 0;
         return new LedgerReport(total, debits, credits, badAccounts, badTransfers, ok);
