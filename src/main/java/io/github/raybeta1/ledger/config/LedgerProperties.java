@@ -52,5 +52,19 @@ public record LedgerProperties(
     public record Settlement(@DefaultValue("4") int maxRetries,
                              @DefaultValue("PT0.2S") Duration initialBackoff,
                              @DefaultValue("2.0") double backoffMultiplier,
-                             @DefaultValue("PT5S") Duration maxBackoff) {}
+                             @DefaultValue("PT5S") Duration maxBackoff) {
+        public Settlement {
+            if (maxRetries < 0) {
+                throw new IllegalArgumentException("ledger.settlement.max-retries cannot be negative");
+            }
+            if (initialBackoff == null || maxBackoff == null
+                    || initialBackoff.compareTo(Duration.ofMillis(1)) < 0
+                    || maxBackoff.compareTo(initialBackoff) < 0) {
+                throw new IllegalArgumentException("ledger.settlement backoff requires 1ms <= initial <= maximum");
+            }
+            if (!Double.isFinite(backoffMultiplier) || backoffMultiplier < 1) {
+                throw new IllegalArgumentException("ledger.settlement.backoff-multiplier must be finite and at least 1");
+            }
+        }
+    }
 }
