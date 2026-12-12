@@ -33,8 +33,9 @@ For retry and replay behavior, see the [client retry guide](docs/client-retries.
 ## Run a local demo
 
 Requires Docker Compose, Bash, curl and jq. Run this from the repository root.
-Use this stack only on a trusted local machine: the Compose application enables
-the development token endpoint and uses example credentials.
+Use this stack only on a trusted local machine: Compose publishes ports on
+127.0.0.1 and enables the development token endpoint with example credentials.
+Do not expose it to an untrusted network.
 
 ```bash
 docker compose up -d --build
