@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import io.github.raybeta1.ledger.config.LedgerProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -77,6 +78,29 @@ class OutboxRelayTest {
                     .hasMessage("kafka publish failed");
             assertThat(first.getPublishedAt()).isNull();
             assertThat(second.getPublishedAt()).isNull();
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void pollingAnEmptyOutboxMakesNoKafkaCallsAndDoesNotCountPublishes() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        when(repository.claimBatch(10)).thenReturn(List.of());
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        var meters = new SimpleMeterRegistry();
+        try {
+            assertThat(new OutboxRelay(repository, kafka, tx, settings, meters).relayBatch()).isZero();
+            verifyNoInteractions(kafka);
             assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
         } finally {
             meters.close();
