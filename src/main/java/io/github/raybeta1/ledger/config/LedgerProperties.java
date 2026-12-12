@@ -43,6 +43,9 @@ public record LedgerProperties(
                          @DefaultValue("200") int batchSize,
                          @DefaultValue("true") boolean relayEnabled) {
         public Outbox {
+            if (topic == null || topic.isBlank()) {
+                throw new IllegalArgumentException("ledger.outbox.topic must not be blank");
+            }
             if (batchSize < 1) {
                 throw new IllegalArgumentException("ledger.outbox.batch-size must be positive");
             }
