@@ -44,6 +44,7 @@ public class OutboxRelay {
     private final TransactionTemplate tx;
     private final LedgerProperties.Outbox props;
     private final Counter published;
+    private final Counter failedPolls;
 
     public OutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka, TransactionTemplate tx,
                        LedgerProperties props, MeterRegistry meters) {
@@ -52,6 +53,7 @@ public class OutboxRelay {
         this.tx = tx;
         this.props = props.outbox();
         this.published = Counter.builder("ledger.outbox.published").register(meters);
+        this.failedPolls = Counter.builder("ledger.outbox.poll.failures").register(meters);
         Gauge.builder("ledger.outbox.pending", outbox, OutboxRepository::countByPublishedAtIsNull).register(meters);
     }
 
@@ -62,6 +64,7 @@ public class OutboxRelay {
                 // keep draining while there is a backlog
             }
         } catch (RuntimeException e) {
+            failedPolls.increment();
             log.warn("outbox relay failed, will retry: {}", e.toString());
         }
     }

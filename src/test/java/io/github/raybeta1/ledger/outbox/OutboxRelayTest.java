@@ -7,6 +7,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doThrow;
 
 import io.github.raybeta1.ledger.config.LedgerProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -22,6 +24,24 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class OutboxRelayTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void failedScheduledPollEmitsFailureMetricWithoutCountingPublishedEvents() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = mock(TransactionTemplate.class);
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        try (var meters = new SimpleMeterRegistry()) {
+            var relay = spy(new OutboxRelay(repository, kafka, tx, settings, meters));
+            doThrow(new IllegalStateException("broker unavailable")).when(relay).relayBatch();
+
+            relay.poll();
+
+            assertThat(meters.get("ledger.outbox.poll.failures").counter().count()).isEqualTo(1);
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        }
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void interruptedPublishWaitRetainsTheSignalAndLeavesTheRowUnpublished() {
