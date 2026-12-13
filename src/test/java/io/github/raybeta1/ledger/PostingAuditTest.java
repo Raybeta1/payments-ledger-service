@@ -16,6 +16,24 @@ class PostingAuditTest extends IntegrationTest {
     @Autowired PlatformTransactionManager transactions;
 
     @Test
+    void auditReportsCachedBalanceDriftWithoutChangingTheLedger() {
+        String token = token(uniqueUser("audit-balance"));
+        UUID account = openAccount(token);
+        deposit(account, 500);
+        var fixture = new TransactionTemplate(transactions);
+        fixture.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        fixture.executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            jdbc.update("update accounts set balance = balance + 1 where id = ?", account);
+            var report = audit.verify();
+            assertThat(report.accountsOutOfBalance()).isEqualTo(1);
+            assertThat(report.unbalancedTransfers()).isZero();
+            assertThat(report.consistent()).isFalse();
+        });
+        assertThat(audit.verify().consistent()).isTrue();
+    }
+
+    @Test
     void auditRejectsPostingsThatDoNotMatchTheTransferAmount() {
         String token = token(uniqueUser("audit-amount"));
         UUID from = openAccount(token), to = openAccount(token);
