@@ -124,6 +124,14 @@ For Redis outages and throttle signals, see the [rate-limit runbook](docs/rate-l
 
 ## Load test
 
+Run k6 against a disposable local stack. Its setup creates two funded accounts
+per virtual user. For a quick local smoke run, start with `-e VUS=1 -e DURATION=5s`.
+Transfer thresholds exclude setup traffic and require successful transfer
+responses; the 50-VU example is not a throughput claim. Redis throttling can
+legitimately cause a test failure: check for HTTP 429 and compare
+[the rate-limit counters](docs/rate-limit-operations.md) before attributing it
+to the database.
+
 ```bash
 k6 run -e BASE_URL=http://localhost:8080 -e VUS=50 -e DURATION=60s load/transfers.js
 ```

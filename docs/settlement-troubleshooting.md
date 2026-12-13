@@ -16,6 +16,16 @@ A successful transfer response confirms that the ledger posted the transfer. It 
 4. Check `ledger.outbox.pending`, `ledger.outbox.published`, and the settlement counters for successes, duplicates, and failures through Actuator or Prometheus. A growing pending count points to publication lag; it doesn't prove any event was lost.
 5. Use the transfer ID to correlate the transfer with the broker message key. Identify a specific event with its event ID; duplicates can occur when the broker acknowledges a publish before the relay's database transaction commits.
 
+If `ledger.outbox.poll.failures` keeps rising, check the application log
+for the specific database or Kafka error. This counter increments once per
+failed scheduled poll, not once per unpublished event. A full poll drains at
+most ten batches before yielding; a large backlog can take several polls
+to clear even after the underlying failure is resolved.
+
+If dead-letter publication fails, the consumer treats recovery as failed.
+Check the health of the broker and the dead-letter topic before assuming
+there is a DLT record for the source event.
+
 ## Avoid duplicate payments
 
 - If the original HTTP outcome is unclear, retry the exact same body and `Idempotency-Key` under the original caller. Do not use a new key just because settlement is slow.

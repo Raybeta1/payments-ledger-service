@@ -16,6 +16,45 @@ class PostingAuditTest extends IntegrationTest {
     @Autowired PlatformTransactionManager transactions;
 
     @Test
+    void auditReportsCachedBalanceDriftWithoutChangingTheLedger() {
+        String token = token(uniqueUser("audit-balance"));
+        UUID account = openAccount(token);
+        deposit(account, 500);
+        var fixture = new TransactionTemplate(transactions);
+        fixture.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        fixture.executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            jdbc.update("update accounts set balance = balance + 1 where id = ?", account);
+            var report = audit.verify();
+            assertThat(report.accountsOutOfBalance()).isEqualTo(1);
+            assertThat(report.unbalancedTransfers()).isZero();
+            assertThat(report.consistent()).isFalse();
+        });
+        assertThat(audit.verify().consistent()).isTrue();
+    }
+
+    @Test
+    void auditDetectsTransfersThatHaveNoLedgerEntriesAtAll() {
+        String token = token(uniqueUser("audit-missing-entries"));
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 500);
+        var posted = transfer(token, UUID.randomUUID().toString(), from, to, 200);
+        assertThat(posted.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        UUID id = UUID.fromString((String) posted.getBody().get("id"));
+
+        var fixture = new TransactionTemplate(transactions);
+        fixture.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        fixture.executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            assertThat(jdbc.update("delete from ledger_entries where transfer_id = ?", id)).isEqualTo(2);
+            var report = audit.verify();
+            assertThat(report.accountsOutOfBalance()).isEqualTo(2);
+            assertThat(report.unbalancedTransfers()).isEqualTo(1);
+            assertThat(report.consistent()).isFalse();
+        });
+    }
+
+    @Test
     void auditRejectsPostingsThatDoNotMatchTheTransferAmount() {
         String token = token(uniqueUser("audit-amount"));
         UUID from = openAccount(token), to = openAccount(token);

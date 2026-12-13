@@ -37,6 +37,7 @@ public class OutboxRelay {
 
     public static final String EVENT_ID_HEADER = "event-id";
     public static final String EVENT_TYPE_HEADER = "event-type";
+    static final int MAX_BATCHES_PER_POLL = 10;
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
 
     private final OutboxRepository outbox;
@@ -44,6 +45,7 @@ public class OutboxRelay {
     private final TransactionTemplate tx;
     private final LedgerProperties.Outbox props;
     private final Counter published;
+    private final Counter failedPolls;
 
     public OutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka, TransactionTemplate tx,
                        LedgerProperties props, MeterRegistry meters) {
@@ -52,16 +54,21 @@ public class OutboxRelay {
         this.tx = tx;
         this.props = props.outbox();
         this.published = Counter.builder("ledger.outbox.published").register(meters);
+        this.failedPolls = Counter.builder("ledger.outbox.poll.failures").register(meters);
         Gauge.builder("ledger.outbox.pending", outbox, OutboxRepository::countByPublishedAtIsNull).register(meters);
     }
 
     @Scheduled(fixedDelayString = "${ledger.outbox.poll-interval-ms:100}")
     public void poll() {
         try {
-            while (relayBatch() == props.batchSize()) {
-                // keep draining while there is a backlog
+            // Yield to the scheduler even when rows arrive as fast as we publish.
+            for (int i = 0; i < MAX_BATCHES_PER_POLL && !Thread.currentThread().isInterrupted(); i++) {
+                if (relayBatch() < props.batchSize()) {
+                    return;
+                }
             }
         } catch (RuntimeException e) {
+            failedPolls.increment();
             log.warn("outbox relay failed, will retry: {}", e.toString());
         }
     }
