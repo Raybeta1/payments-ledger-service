@@ -32,7 +32,8 @@ class OutboxRelayTest {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
         var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
-        try (var meters = new SimpleMeterRegistry()) {
+        var meters = new SimpleMeterRegistry();
+        try {
             var relay = spy(new OutboxRelay(repository, kafka, mock(TransactionTemplate.class), settings, meters));
             doReturn(10).when(relay).relayBatch();
 
@@ -40,6 +41,8 @@ class OutboxRelayTest {
 
             verify(relay, times(OutboxRelay.MAX_BATCHES_PER_POLL)).relayBatch();
             assertThat(meters.get("ledger.outbox.poll.failures").counter().count()).isZero();
+        } finally {
+            meters.close();
         }
     }
 
@@ -50,7 +53,8 @@ class OutboxRelayTest {
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
         var tx = mock(TransactionTemplate.class);
         var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
-        try (var meters = new SimpleMeterRegistry()) {
+        var meters = new SimpleMeterRegistry();
+        try {
             var relay = spy(new OutboxRelay(repository, kafka, tx, settings, meters));
             doThrow(new IllegalStateException("broker unavailable")).when(relay).relayBatch();
 
@@ -58,6 +62,8 @@ class OutboxRelayTest {
 
             assertThat(meters.get("ledger.outbox.poll.failures").counter().count()).isEqualTo(1);
             assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            meters.close();
         }
     }
 
