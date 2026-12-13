@@ -10,7 +10,11 @@ import { check } from 'k6';
 import { Counter } from 'k6/metrics';
 
 const BASE = __ENV.BASE_URL || 'http://localhost:8080';
-const VUS = parseInt(__ENV.VUS || '50');
+const rawVus = __ENV.VUS || '50';
+const VUS = Number(rawVus);
+if (!/^[1-9][0-9]*$/.test(rawVus) || !Number.isSafeInteger(VUS)) {
+  throw new Error('VUS must be a positive integer');
+}
 
 export const options = {
   scenarios: {
