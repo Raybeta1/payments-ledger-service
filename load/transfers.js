@@ -27,6 +27,7 @@ export const options = {
   thresholds: {
     'http_req_failed{name:transfer}': ['rate<0.01'],
     'checks{phase:transfer}': ['rate>0.99'],
+    transfers_ok: ['count>0'],
     'http_req_duration{name:transfer}': ['p(95)<200', 'p(99)<500'],
   },
   summaryTrendStats: ['avg', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
@@ -99,7 +100,15 @@ export default function (data) {
   });
   const r = http.post(`${BASE}/api/transfers`, body,
     Object.assign(headers(u.tok, uuid()), { tags: { name: 'transfer' } }));
-  if (check(r, { 'transfer created': (res) => res.status === 201 }, { phase: 'transfer' })) {
+  if (check(r, { 'transfer returned a new transfer ID': (res) => {
+    if (res.status !== 201) return false;
+    try {
+      const id = res.json('id');
+      return typeof id === 'string' && id.length > 0;
+    } catch (_) {
+      return false;
+    }
+  } }, { phase: 'transfer' })) {
     transfers.add(1);
   }
 }
