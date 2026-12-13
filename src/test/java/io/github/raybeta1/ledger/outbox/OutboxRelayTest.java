@@ -9,6 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.times;
 
 import io.github.raybeta1.ledger.config.LedgerProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -24,6 +26,23 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class OutboxRelayTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void continuousBacklogYieldsAfterThePerPollBatchBudget() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        try (var meters = new SimpleMeterRegistry()) {
+            var relay = spy(new OutboxRelay(repository, kafka, mock(TransactionTemplate.class), settings, meters));
+            doReturn(10).when(relay).relayBatch();
+
+            relay.poll();
+
+            verify(relay, times(OutboxRelay.MAX_BATCHES_PER_POLL)).relayBatch();
+            assertThat(meters.get("ledger.outbox.poll.failures").counter().count()).isZero();
+        }
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void failedScheduledPollEmitsFailureMetricWithoutCountingPublishedEvents() {

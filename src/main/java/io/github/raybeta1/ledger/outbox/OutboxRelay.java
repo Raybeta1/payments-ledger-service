@@ -37,6 +37,7 @@ public class OutboxRelay {
 
     public static final String EVENT_ID_HEADER = "event-id";
     public static final String EVENT_TYPE_HEADER = "event-type";
+    static final int MAX_BATCHES_PER_POLL = 10;
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
 
     private final OutboxRepository outbox;
@@ -60,8 +61,11 @@ public class OutboxRelay {
     @Scheduled(fixedDelayString = "${ledger.outbox.poll-interval-ms:100}")
     public void poll() {
         try {
-            while (relayBatch() == props.batchSize()) {
-                // keep draining while there is a backlog
+            // Yield to the scheduler even when rows arrive as fast as we publish.
+            for (int i = 0; i < MAX_BATCHES_PER_POLL && !Thread.currentThread().isInterrupted(); i++) {
+                if (relayBatch() < props.batchSize()) {
+                    return;
+                }
             }
         } catch (RuntimeException e) {
             failedPolls.increment();
