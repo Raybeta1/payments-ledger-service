@@ -18,6 +18,29 @@ class PostingTransactionTest extends IntegrationTest {
     @Autowired MeterRegistry meters;
 
     @Test
+    void committedPostingHasOneDurableOutboxEnvelopeForItsTransfer() {
+        String token = token(uniqueUser("committed-outbox"));
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 500);
+        var response = transfer(token, UUID.randomUUID().toString(), from, to, 200);
+        assertThat(response.getStatusCode().value()).isEqualTo(201);
+        UUID id = UUID.fromString((String) response.getBody().get("id"));
+
+        var rows = jdbc.queryForList("""
+                select event_type, id::text as row_id, payload::jsonb ->> 'eventId' as event_id,
+                    payload::jsonb ->> 'transferId' as transfer_id,
+                    payload::jsonb ->> 'amount' as amount
+                from outbox_events where aggregate_id = ?
+                """, id);
+        assertThat(rows).hasSize(1);
+        var event = rows.getFirst();
+        assertThat(event.get("event_type")).isEqualTo("TransferPosted");
+        assertThat(event.get("event_id")).isEqualTo(event.get("row_id"));
+        assertThat(event.get("transfer_id")).isEqualTo(id.toString());
+        assertThat(event.get("amount")).isEqualTo("200");
+    }
+
+    @Test
     void outerRollbackUndoesLedgerWriteReplayKeyAndOutboxWithoutCountingTheTransfer() {
         String owner = uniqueUser("rollback");
         String token = token(owner);
