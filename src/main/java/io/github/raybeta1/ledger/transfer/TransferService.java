@@ -8,6 +8,7 @@ import io.github.raybeta1.ledger.account.LedgerEntryRepository;
 import io.github.raybeta1.ledger.outbox.OutboxWriter;
 import io.github.raybeta1.ledger.web.BadRequestException;
 import io.github.raybeta1.ledger.web.NotFoundException;
+import io.github.raybeta1.ledger.metrics.CommitCounters;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.EntityManager;
@@ -76,7 +77,7 @@ public class TransferService {
         UUID eventId = UUID.randomUUID();
         outbox.append("Transfer", t.getId(), TransferPostedEvent.TYPE, eventId,
                 new TransferPostedEvent(eventId, t.getId(), kind, fromId, toId, amount, currency, now));
-        posted.increment();
+        CommitCounters.incrementAfterCommit(posted);
         return t;
     }
 
