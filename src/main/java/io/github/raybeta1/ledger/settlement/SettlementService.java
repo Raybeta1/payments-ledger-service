@@ -4,6 +4,7 @@ import io.github.raybeta1.ledger.transfer.Transfer;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
 import io.github.raybeta1.ledger.transfer.TransferRepository;
 import io.github.raybeta1.ledger.transfer.TransferStatus;
+import io.github.raybeta1.ledger.metrics.CommitCounters;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
@@ -67,7 +68,7 @@ public class SettlementService {
         Instant now = Instant.now();
         t.markSettled(now);
         settlements.save(new Settlement(UUID.randomUUID(), t.getId(), ref, now));
-        settled.increment();
+        CommitCounters.incrementAfterCommit(settled);
         return true;
     }
 
@@ -76,7 +77,7 @@ public class SettlementService {
     public void markFailed(UUID transferId) {
         transfers.findByIdForUpdate(transferId).ifPresent(t -> {
             if (t.markSettlementFailed()) {
-                failed.increment();
+                CommitCounters.incrementAfterCommit(failed);
                 log.warn("transfer {} marked SETTLEMENT_FAILED", transferId);
             }
         });
