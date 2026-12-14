@@ -67,10 +67,11 @@ public class IdempotencyService {
                     if (!rs.getString("request_hash").equals(hash)) {
                         throw new IdempotencyKeyReusedException(key);
                     }
-                    replays.increment();
                     try {
-                        return new IdempotentResult<>(rs.getInt("status_code"),
+                        var result = new IdempotentResult<>(rs.getInt("status_code"),
                                 mapper.readValue(rs.getString("response_body"), type), true);
+                        replays.increment();
+                        return result;
                     } catch (JsonProcessingException e) {
                         throw new IllegalStateException("corrupt stored response for key " + key, e);
                     }

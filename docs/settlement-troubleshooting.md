@@ -26,6 +26,17 @@ If dead-letter publication fails, the consumer treats recovery as failed.
 Check the health of the broker and the dead-letter topic before assuming
 there is a DLT record for the source event.
 
+## What the counters can tell you
+
+- `ledger.transfers.posted` counts committed ledger writes, including deposits.
+  Transport retries that replay an existing response are not additional postings.
+- `ledger.idempotency.replays` counts decoded replay responses; it does not count
+  new transfers or keys reused with a different request.
+- `ledger.settlement.settled` and `ledger.settlement.failed` count committed status
+  changes. The duplicate counter instead tracks deliveries skipped by the consumer.
+- Counters are per application instance and reset on restart. Sum counter rates
+  across instances and use the transfer ID to look up an individual outcome.
+
 ## Avoid duplicate payments
 
 - If the original HTTP outcome is unclear, retry the exact same body and `Idempotency-Key` under the original caller. Do not use a new key just because settlement is slow.

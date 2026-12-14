@@ -28,6 +28,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 class OutboxRelayTest {
     @Test
     @SuppressWarnings("unchecked")
+    void interruptedSchedulerDoesNotClaimAnotherBatch() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = mock(TransactionTemplate.class);
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        var meters = new SimpleMeterRegistry();
+        try {
+            var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
+            Thread.currentThread().interrupt();
+            relay.poll();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verifyNoInteractions(tx, kafka);
+            assertThat(meters.get("ledger.outbox.poll.failures").counter().count()).isZero();
+        } finally {
+            Thread.interrupted();
+            meters.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void continuousBacklogYieldsAfterThePerPollBatchBudget() {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
