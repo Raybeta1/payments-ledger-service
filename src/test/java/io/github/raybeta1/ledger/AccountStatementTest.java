@@ -12,6 +12,20 @@ import org.springframework.http.HttpStatus;
 
 class AccountStatementTest extends IntegrationTest {
     @Test
+    void statementRejectsAnInvalidCursorAndReturnsAnEmptyPageBeforeTheFirstEntry() {
+        String owner = token(uniqueUser("statement-boundary"));
+        UUID account = openAccount(owner);
+        deposit(account, 100);
+        String url = "/api/accounts/" + account + "/entries?beforeId=";
+
+        assertThat(call(HttpMethod.GET, url + "0", owner, null, null).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        var empty = http.exchange(url + "1", HttpMethod.GET, new HttpEntity<>(headers(owner)), List.class);
+        assertThat(empty.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(empty.getBody()).isEmpty();
+    }
+
+    @Test
     void aNewPostingDoesNotShiftAnOlderPageOrRepeatTheCursorEntry() {
         String owner = token(uniqueUser("statement-paging"));
         UUID from = openAccount(owner), to = openAccount(owner);
