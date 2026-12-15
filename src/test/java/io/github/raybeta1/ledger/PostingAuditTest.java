@@ -16,6 +16,27 @@ class PostingAuditTest extends IntegrationTest {
     @Autowired PlatformTransactionManager transactions;
 
     @Test
+    void auditDetectsACurrencyMismatchEvenWhenAmountsAndBalancesMatch() {
+        String token = token(uniqueUser("audit-currency"));
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 500);
+        var posted = transfer(token, UUID.randomUUID().toString(), from, to, 100);
+        assertThat(posted.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        UUID id = UUID.fromString((String) posted.getBody().get("id"));
+
+        var fixture = new TransactionTemplate(transactions);
+        fixture.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        fixture.executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            assertThat(jdbc.update("update transfers set currency = 'EUR' where id = ?", id)).isEqualTo(1);
+            var report = audit.verify();
+            assertThat(report.accountsOutOfBalance()).isZero();
+            assertThat(report.unbalancedTransfers()).isEqualTo(1);
+            assertThat(report.consistent()).isFalse();
+        });
+    }
+
+    @Test
     void auditReportsCachedBalanceDriftWithoutChangingTheLedger() {
         String token = token(uniqueUser("audit-balance"));
         UUID account = openAccount(token);
