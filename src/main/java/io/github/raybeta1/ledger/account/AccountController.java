@@ -53,8 +53,9 @@ public class AccountController {
 
     @GetMapping("/{id}/entries")
     public List<EntryResponse> entries(Authentication auth, @PathVariable UUID id,
-                                       @RequestParam(defaultValue = "50") int limit) {
-        return accounts.entries(Caller.from(auth), id, limit);
+                                       @RequestParam(defaultValue = "50") int limit,
+                                       @RequestParam(required = false) Long beforeId) {
+        return accounts.entries(Caller.from(auth), id, limit, beforeId);
     }
 
     @PostMapping("/{id}/deposits")

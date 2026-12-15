@@ -9,5 +9,7 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long> 
 
     List<LedgerEntry> findByAccountIdOrderByIdDesc(UUID accountId, Limit limit);
 
+    List<LedgerEntry> findByAccountIdAndIdLessThanOrderByIdDesc(UUID accountId, long beforeId, Limit limit);
+
     List<LedgerEntry> findByTransferId(UUID transferId);
 }
