@@ -9,7 +9,7 @@ the report to a newer point in time.
 | `totalBalance` | Zero: the system funding accounts offset customer balances. |
 | `totalDebits` / `totalCredits` | Equal. These are cumulative posting totals, not current balances. |
 | `accountsOutOfBalance` | Zero: each stored balance reconciles to the signed sum of its entries. |
-| `unbalancedTransfers` | Zero: each transfer has the exact debit and credit accounts and amount, with no extra entry. |
+| `unbalancedTransfers` | Zero: each transfer has the exact debit and credit accounts and amount, with no extra entry, and the transfer currency matches both accounts. |
 | `consistent` | True only when all the checks above hold. |
 
 Read the numeric fields as exact integers. The aggregate debit and credit

@@ -16,7 +16,7 @@ public class LedgerAuditController {
      * @param totalDebits            sum of all DEBIT entries
      * @param totalCredits           sum of all CREDIT entries; equals totalDebits
      * @param accountsOutOfBalance   accounts whose cached balance differs from the sum of their entries
-     * @param unbalancedTransfers    transfers without the expected debit and credit accounts or amounts
+     * @param unbalancedTransfers    transfers with incorrect posting accounts, amounts or currency
      */
     public record LedgerReport(BigDecimal totalBalance, BigDecimal totalDebits, BigDecimal totalCredits, long accountsOutOfBalance,
                                long unbalancedTransfers, boolean consistent) {}
@@ -42,7 +42,10 @@ public class LedgerAuditController {
                 """, Long.class);
         long badTransfers = jdbc.queryForObject("""
                 select count(*) from transfers t
-                where exists (
+                join accounts src on src.id = t.from_account_id
+                join accounts dst on dst.id = t.to_account_id
+                where t.currency <> src.currency or t.currency <> dst.currency
+                   or exists (
                     select 1
                     from ledger_entries e
                     where e.transfer_id = t.id

@@ -10,6 +10,7 @@ import io.github.raybeta1.ledger.security.Caller;
 import io.github.raybeta1.ledger.transfer.TransferDtos.TransferResponse;
 import io.github.raybeta1.ledger.transfer.TransferKind;
 import io.github.raybeta1.ledger.transfer.TransferService;
+import io.github.raybeta1.ledger.web.BadRequestException;
 import io.github.raybeta1.ledger.web.NotFoundException;
 import jakarta.persistence.EntityManager;
 import java.util.List;
@@ -66,9 +67,20 @@ public class AccountService {
 
     @Transactional(readOnly = true)
     public List<EntryResponse> entries(Caller caller, UUID id, int limit) {
+        return entries(caller, id, limit, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<EntryResponse> entries(Caller caller, UUID id, int limit, Long beforeId) {
         readable(caller, id);
-        return entries.findByAccountIdOrderByIdDesc(id, Limit.of(Math.clamp(limit, 1, 500))).stream()
-                .map(EntryResponse::from).toList();
+        if (beforeId != null && beforeId < 1) {
+            throw new BadRequestException("beforeId must be positive");
+        }
+        Limit pageSize = Limit.of(Math.clamp(limit, 1, 500));
+        List<LedgerEntry> page = beforeId == null
+                ? entries.findByAccountIdOrderByIdDesc(id, pageSize)
+                : entries.findByAccountIdAndIdLessThanOrderByIdDesc(id, beforeId, pageSize);
+        return page.stream().map(EntryResponse::from).toList();
     }
 
     /** Funds a customer account from the currency's system funding account (admin only). */
