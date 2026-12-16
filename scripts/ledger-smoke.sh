@@ -62,7 +62,18 @@ if [[ "$first" != "$retry" ]]; then
 fi
 for pair in "$from:750" "$to:250"; do
   request "$base/api/accounts/${pair%:*}" -H "Authorization: Bearer $user_token" \
-    | jq -e --argjson expected "${pair##*:}" '.balance == $expected'
+    | jq -e --argjson expected "${pair##*:}" '.balance == $expected' >/dev/null
 done
+
+assert_entry() {
+  request "$base/api/accounts/$1/entries?limit=1" -H "Authorization: Bearer $user_token" \
+    | jq -e --arg transfer "$first" --arg direction "$2" \
+        'length == 1 and .[0].transferId == $transfer and .[0].direction == $direction and .[0].amount == 250' \
+        >/dev/null
+}
+
+assert_entry "$from" DEBIT
+assert_entry "$to" CREDIT
 request "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_token" \
-  | jq -e '.consistent == true'
+  | jq -e '.consistent == true' >/dev/null
+printf 'Ledger smoke passed for transfer %s: replay, balances, postings and audit verified.\n' "$first"
