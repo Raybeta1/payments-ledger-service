@@ -1,0 +1,108 @@
+"""Exercise the smoke script against fixture responses without Docker or networking."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SMOKE = Path(__file__).resolve().parents[1] / "ledger-smoke.sh"
+CURL_FIXTURE = """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+args = sys.argv[1:]
+url = urlsplit(next(arg for arg in args if arg.startswith("http:")))
+assert url.netloc == "127.0.0.1:8080"
+path = url.path
+scenario = os.environ["SMOKE_SCENARIO"]
+state = Path(os.environ["SMOKE_STATE"])
+with (state / "requests").open("a") as requests:
+    print(path, file=requests)
+
+def next_index(name):
+    counter = state / name
+    count = int(counter.read_text()) + 1 if counter.exists() else 1
+    counter.write_text(str(count))
+    return count
+
+if path == "/actuator/health":
+    result = {"status": "DOWN" if scenario == "unready" else "UP"}
+elif path == "/auth/token":
+    result = {"token": "fixture-token"}
+elif path == "/api/accounts":
+    result = {"id": ["from", "to"][next_index("accounts") - 1]}
+elif path == "/api/accounts/from/deposits":
+    result = {"id": "deposit"}
+elif path == "/api/transfers":
+    attempt = next_index("transfers")
+    assert "Idempotency-Key: demo-transfer-from" in args
+    assert json.loads(args[args.index("--data") + 1]) == {
+        "fromAccountId": "from", "toAccountId": "to", "amount": 250, "currency": "USD"
+    }
+    replayed = attempt == 2 and scenario != "no-replay"
+    Path(args[args.index("-D") + 1]).write_bytes(
+        ("HTTP/1.1 201 Created\\r\\nidempotent-replayed: " + str(replayed).lower() + "\\r\\n\\r\\n").encode()
+    )
+    result = {"id": "transfer"}
+elif path in ("/api/accounts/from", "/api/accounts/to"):
+    result = {"balance": 750 if path.endswith("/from") else 250}
+elif path in ("/api/accounts/from/entries", "/api/accounts/to/entries"):
+    assert url.query == "limit=1"
+    result = [{"transferId": "transfer", "amount": 249 if scenario == "bad-entry" else 250,
+               "direction": "DEBIT" if "/from/" in path else "CREDIT"}]
+elif path == "/api/admin/ledger/verify":
+    result = {"consistent": scenario != "bad-audit"}
+else:
+    raise AssertionError(path)
+print(json.dumps(result))
+"""
+
+
+class LedgerSmokeTest(unittest.TestCase):
+    def run_smoke(self, scenario):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            curl = base / "curl"
+            curl.write_text(CURL_FIXTURE)
+            curl.chmod(0o700)
+            env = dict(os.environ, PATH=f"{base}:{os.environ['PATH']}",
+                       SMOKE_SCENARIO=scenario, SMOKE_STATE=directory)
+            result = subprocess.run(["bash", str(SMOKE)], env=env, text=True,
+                                    capture_output=True, timeout=15)
+            return result, (base / "requests").read_text().splitlines()
+
+    def test_healthy_replay_and_postings(self):
+        result, requests = self.run_smoke("healthy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Ledger smoke passed", result.stdout)
+        self.assertEqual(requests.count("/api/transfers"), 2)
+
+    def test_unready_service_prevents_writes(self):
+        result, requests = self.run_smoke("unready")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ledger not ready", result.stderr)
+        self.assertEqual(requests, ["/actuator/health"])
+
+    def test_missing_replay_fails_before_reporting_success(self):
+        result, _ = self.run_smoke("no-replay")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Expected Idempotent-Replayed: true", result.stderr)
+
+    def test_wrong_entry_amount_fails_before_audit(self):
+        result, requests = self.run_smoke("bad-entry")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("/api/accounts/from/entries", requests)
+        self.assertNotIn("/api/admin/ledger/verify", requests)
+
+    def test_inconsistent_audit_fails(self):
+        result, requests = self.run_smoke("bad-audit")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("/api/admin/ledger/verify", requests)
+        self.assertNotIn("Ledger smoke passed", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

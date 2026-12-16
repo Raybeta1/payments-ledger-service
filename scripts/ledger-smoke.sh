@@ -46,7 +46,7 @@ tmp_headers=$(mktemp)
 trap 'rm -f "$tmp_headers"' EXIT
 
 assert_replayed() {
-  if ! tr -d '\r' < "$tmp_headers" | grep -ixEq "Idempotent-Replayed:[[:space:]]*$1[[:space:]]*"; then
+  if ! tr -d '\r' < "$tmp_headers" | grep -ixE "Idempotent-Replayed:[[:space:]]*$1[[:space:]]*" >/dev/null; then
     printf 'Expected Idempotent-Replayed: %s\n' "$1" >&2
     exit 1
   fi
