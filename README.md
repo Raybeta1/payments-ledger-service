@@ -51,7 +51,7 @@ Run the smoke script. It creates two fresh accounts, funds one, and retries a tr
 bash scripts/ledger-smoke.sh
 ```
 
-The second response should show `Idempotent-Replayed: true`. Amounts are in
+The script checks the replay header and that both requests returned the same ID. Amounts are in
 cents, so the expected balances are $7.50 and $2.50. Stop the local stack with
 `docker compose down` when finished.
 

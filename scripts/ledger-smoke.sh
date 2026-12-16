@@ -42,9 +42,24 @@ transfer() {
     -H "Idempotency-Key: demo-transfer-$from" -H 'Content-Type: application/json' \
     --data "$payload" "$@"
 }
-first=$(transfer | jq -er .id)
-retry=$(transfer -D /dev/stderr | jq -er .id)
-test "$first" = "$retry"
+tmp_headers=$(mktemp)
+trap 'rm -f "$tmp_headers"' EXIT
+
+assert_replayed() {
+  if ! tr -d '\r' < "$tmp_headers" | grep -ixEq "Idempotent-Replayed:[[:space:]]*$1[[:space:]]*"; then
+    printf 'Expected Idempotent-Replayed: %s\n' "$1" >&2
+    exit 1
+  fi
+}
+
+first=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)')
+assert_replayed false
+retry=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)')
+assert_replayed true
+if [[ "$first" != "$retry" ]]; then
+  printf 'Retry returned a different transfer ID.\n' >&2
+  exit 1
+fi
 for pair in "$from:750" "$to:250"; do
   request "$base/api/accounts/${pair%:*}" -H "Authorization: Bearer $user_token" \
     | jq -e --argjson expected "${pair##*:}" '.balance == $expected'
