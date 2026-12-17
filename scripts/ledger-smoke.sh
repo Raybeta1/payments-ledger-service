@@ -8,7 +8,7 @@ for tool in curl jq; do
 done
 
 request() {
-  curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsS "$@"
+  curl -q --noproxy '*' --connect-timeout 3 --max-time 10 -fsS "$@"
 }
 
 # Fail before writing demo records when the service is not ready.
@@ -20,17 +20,25 @@ fi
 token() {
   request "$base/auth/token" -H 'Content-Type: application/json' \
     --data "$(jq -nc --arg subject "$1" --arg role "$2" '{subject:$subject,roles:[$role]}')" \
-    | jq -er .token
+    | jq -er '.token | strings | select(test("^[A-Za-z0-9_.-]+$"))'
 }
-user_token=$(token "demo-$(date +%s)-$$" USER)
-admin_token=$(token demo-admin ADMIN)
+if ! user_token=$(token "demo-$(date +%s)-$$" USER) || ! admin_token=$(token demo-admin ADMIN); then
+  printf 'Development token endpoint did not return usable tokens.\n' >&2
+  exit 1
+fi
 
 account() {
   request "$base/api/accounts" -H "Authorization: Bearer $user_token" \
-    -H 'Content-Type: application/json' --data '{"currency":"USD"}' | jq -er .id
+    -H 'Content-Type: application/json' --data '{"currency":"USD"}' | jq -er '.id | strings | select(test("^[A-Za-z0-9_-]+$"))'
 }
-from=$(account)
-to=$(account)
+if ! from=$(account) || ! to=$(account); then
+  printf 'Account creation did not return a usable account ID.\n' >&2
+  exit 1
+fi
+if [[ "$from" == "$to" ]]; then
+  printf 'Account creation returned the same ID twice; no funds were deposited.\n' >&2
+  exit 1
+fi
 request "$base/api/accounts/$from/deposits" -H "Authorization: Bearer $admin_token" \
   -H "Idempotency-Key: demo-deposit-$from" -H 'Content-Type: application/json' \
   --data '{"amount":1000}' >/dev/null
@@ -52,28 +60,43 @@ assert_replayed() {
   fi
 }
 
-first=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)')
+if ! first=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)'); then
+  printf 'First transfer did not return a usable transfer ID.\n' >&2
+  exit 1
+fi
 assert_replayed false
-retry=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)')
+if ! retry=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)'); then
+  printf 'Retry did not return a usable transfer ID.\n' >&2
+  exit 1
+fi
 assert_replayed true
 if [[ "$first" != "$retry" ]]; then
   printf 'Retry returned a different transfer ID.\n' >&2
   exit 1
 fi
 for pair in "$from:750" "$to:250"; do
-  request "$base/api/accounts/${pair%:*}" -H "Authorization: Bearer $user_token" \
-    | jq -e --argjson expected "${pair##*:}" '.balance == $expected' >/dev/null
+  if ! request "$base/api/accounts/${pair%:*}" -H "Authorization: Bearer $user_token" \
+    | jq -e --argjson expected "${pair##*:}" '.balance == $expected' >/dev/null; then
+    printf 'Balance check failed for account %s (expected %s minor units).\n' "${pair%:*}" "${pair##*:}" >&2
+    exit 1
+  fi
 done
 
 assert_entry() {
-  request "$base/api/accounts/$1/entries?limit=1" -H "Authorization: Bearer $user_token" \
+  if ! request "$base/api/accounts/$1/entries?limit=1" -H "Authorization: Bearer $user_token" \
     | jq -e --arg transfer "$first" --arg direction "$2" \
         'length == 1 and .[0].transferId == $transfer and .[0].direction == $direction and .[0].amount == 250' \
-        >/dev/null
+        >/dev/null; then
+    printf '%s posting check failed for account %s.\n' "$2" "$1" >&2
+    exit 1
+  fi
 }
 
 assert_entry "$from" DEBIT
 assert_entry "$to" CREDIT
-request "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_token" \
-  | jq -e '.consistent == true' >/dev/null
+if ! request "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_token" \
+  | jq -e '.consistent == true' >/dev/null; then
+  printf 'Ledger audit failed. Inspect /api/admin/ledger/verify locally.\n' >&2
+  exit 1
+fi
 printf 'Ledger smoke passed for transfer %s: replay, balances, postings and audit verified.\n' "$first"

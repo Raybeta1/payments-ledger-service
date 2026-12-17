@@ -14,6 +14,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 args = sys.argv[1:]
+assert args[0] == "-q"  # Ignore ~/.curlrc before interpreting other options.
+assert args[args.index("--noproxy") + 1] == "*"
 url = urlsplit(next(arg for arg in args if arg.startswith("http:")))
 assert url.netloc == "127.0.0.1:8080"
 path = url.path
@@ -31,9 +33,15 @@ def next_index(name):
 if path == "/actuator/health":
     result = {"status": "DOWN" if scenario == "unready" else "UP"}
 elif path == "/auth/token":
-    result = {"token": "fixture-token"}
+    result = {"token": [] if scenario == "bad-token" else "fixture-token"}
 elif path == "/api/accounts":
-    result = {"id": ["from", "to"][next_index("accounts") - 1]}
+    index = next_index("accounts")
+    account_id = ["from", "to"][index - 1]
+    if index == 2 and scenario == "duplicate-account":
+        account_id = "from"
+    if index == 1 and scenario == "invalid-account":
+        account_id = []
+    result = {"id": account_id}
 elif path == "/api/accounts/from/deposits":
     result = {"id": "deposit"}
 elif path == "/api/transfers":
@@ -46,9 +54,15 @@ elif path == "/api/transfers":
     Path(args[args.index("-D") + 1]).write_bytes(
         ("HTTP/1.1 201 Created\\r\\nidempotent-replayed: " + str(replayed).lower() + "\\r\\n\\r\\n").encode()
     )
-    result = {"id": "transfer"}
+    transfer_id = "transfer"
+    if attempt == 2 and scenario == "different-transfer":
+        transfer_id = "another-transfer"
+    if attempt == 1 and scenario == "invalid-transfer":
+        transfer_id = None
+    result = {"id": transfer_id}
 elif path in ("/api/accounts/from", "/api/accounts/to"):
-    result = {"balance": 750 if path.endswith("/from") else 250}
+    result = {"balance": (749 if scenario == "bad-balance" else 750)
+                         if path.endswith("/from") else 250}
 elif path in ("/api/accounts/from/entries", "/api/accounts/to/entries"):
     assert url.query == "limit=1"
     result = [{"transferId": "transfer", "amount": 249 if scenario == "bad-entry" else 250,
@@ -86,20 +100,58 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertIn("Ledger not ready", result.stderr)
         self.assertEqual(requests, ["/actuator/health"])
 
+    def test_malformed_token_stops_before_creating_accounts(self):
+        result, requests = self.run_smoke("bad-token")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not return usable tokens", result.stderr)
+        self.assertEqual(requests, ["/actuator/health", "/auth/token"])
+
+    def test_invalid_account_id_stops_before_deposit(self):
+        result, requests = self.run_smoke("invalid-account")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not return a usable account ID", result.stderr)
+        self.assertNotIn("/api/accounts/from/deposits", requests)
+
+    def test_same_account_id_twice_stops_before_deposit(self):
+        result, requests = self.run_smoke("duplicate-account")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("returned the same ID twice", result.stderr)
+        self.assertNotIn("/api/accounts/from/deposits", requests)
+
     def test_missing_replay_fails_before_reporting_success(self):
         result, _ = self.run_smoke("no-replay")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Expected Idempotent-Replayed: true", result.stderr)
 
+    def test_bad_initial_transfer_id_does_not_send_retry(self):
+        result, requests = self.run_smoke("invalid-transfer")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("First transfer did not return a usable transfer ID", result.stderr)
+        self.assertEqual(requests.count("/api/transfers"), 1)
+
+    def test_replay_with_different_transfer_id_is_rejected(self):
+        result, requests = self.run_smoke("different-transfer")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Retry returned a different transfer ID", result.stderr)
+        self.assertNotIn("/api/accounts/from", requests)
+
+    def test_balance_mismatch_reports_account_and_expected_units(self):
+        result, requests = self.run_smoke("bad-balance")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Balance check failed for account from (expected 750 minor units)", result.stderr)
+        self.assertNotIn("/api/accounts/from/entries", requests)
+
     def test_wrong_entry_amount_fails_before_audit(self):
         result, requests = self.run_smoke("bad-entry")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DEBIT posting check failed for account from", result.stderr)
         self.assertIn("/api/accounts/from/entries", requests)
         self.assertNotIn("/api/admin/ledger/verify", requests)
 
     def test_inconsistent_audit_fails(self):
         result, requests = self.run_smoke("bad-audit")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ledger audit failed", result.stderr)
         self.assertIn("/api/admin/ledger/verify", requests)
         self.assertNotIn("Ledger smoke passed", result.stdout)
 
