@@ -69,19 +69,28 @@ if [[ "$first" != "$retry" ]]; then
   exit 1
 fi
 for pair in "$from:750" "$to:250"; do
-  request "$base/api/accounts/${pair%:*}" -H "Authorization: Bearer $user_token" \
-    | jq -e --argjson expected "${pair##*:}" '.balance == $expected' >/dev/null
+  if ! request "$base/api/accounts/${pair%:*}" -H "Authorization: Bearer $user_token" \
+    | jq -e --argjson expected "${pair##*:}" '.balance == $expected' >/dev/null; then
+    printf 'Balance check failed for account %s (expected %s minor units).\n' "${pair%:*}" "${pair##*:}" >&2
+    exit 1
+  fi
 done
 
 assert_entry() {
-  request "$base/api/accounts/$1/entries?limit=1" -H "Authorization: Bearer $user_token" \
+  if ! request "$base/api/accounts/$1/entries?limit=1" -H "Authorization: Bearer $user_token" \
     | jq -e --arg transfer "$first" --arg direction "$2" \
         'length == 1 and .[0].transferId == $transfer and .[0].direction == $direction and .[0].amount == 250' \
-        >/dev/null
+        >/dev/null; then
+    printf '%s posting check failed for account %s.\n' "$2" "$1" >&2
+    exit 1
+  fi
 }
 
 assert_entry "$from" DEBIT
 assert_entry "$to" CREDIT
-request "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_token" \
-  | jq -e '.consistent == true' >/dev/null
+if ! request "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_token" \
+  | jq -e '.consistent == true' >/dev/null; then
+  printf 'Ledger audit failed. Inspect /api/admin/ledger/verify locally.\n' >&2
+  exit 1
+fi
 printf 'Ledger smoke passed for transfer %s: replay, balances, postings and audit verified.\n' "$first"

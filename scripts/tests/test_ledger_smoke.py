@@ -56,7 +56,8 @@ elif path == "/api/transfers":
     )
     result = {"id": "transfer"}
 elif path in ("/api/accounts/from", "/api/accounts/to"):
-    result = {"balance": 750 if path.endswith("/from") else 250}
+    result = {"balance": (749 if scenario == "bad-balance" else 750)
+                         if path.endswith("/from") else 250}
 elif path in ("/api/accounts/from/entries", "/api/accounts/to/entries"):
     assert url.query == "limit=1"
     result = [{"transferId": "transfer", "amount": 249 if scenario == "bad-entry" else 250,
@@ -117,15 +118,23 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Expected Idempotent-Replayed: true", result.stderr)
 
+    def test_balance_mismatch_reports_account_and_expected_units(self):
+        result, requests = self.run_smoke("bad-balance")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Balance check failed for account from (expected 750 minor units)", result.stderr)
+        self.assertNotIn("/api/accounts/from/entries", requests)
+
     def test_wrong_entry_amount_fails_before_audit(self):
         result, requests = self.run_smoke("bad-entry")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DEBIT posting check failed for account from", result.stderr)
         self.assertIn("/api/accounts/from/entries", requests)
         self.assertNotIn("/api/admin/ledger/verify", requests)
 
     def test_inconsistent_audit_fails(self):
         result, requests = self.run_smoke("bad-audit")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ledger audit failed", result.stderr)
         self.assertIn("/api/admin/ledger/verify", requests)
         self.assertNotIn("Ledger smoke passed", result.stdout)
 
