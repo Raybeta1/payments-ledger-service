@@ -14,6 +14,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 args = sys.argv[1:]
+assert args[0] == "-q"  # Ignore ~/.curlrc before interpreting other options.
+assert args[args.index("--noproxy") + 1] == "*"
 url = urlsplit(next(arg for arg in args if arg.startswith("http:")))
 assert url.netloc == "127.0.0.1:8080"
 path = url.path

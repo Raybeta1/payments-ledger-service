@@ -8,7 +8,7 @@ for tool in curl jq; do
 done
 
 request() {
-  curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsS "$@"
+  curl -q --noproxy '*' --connect-timeout 3 --max-time 10 -fsS "$@"
 }
 
 # Fail before writing demo records when the service is not ready.
