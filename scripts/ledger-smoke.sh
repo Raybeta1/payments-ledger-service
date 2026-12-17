@@ -20,17 +20,25 @@ fi
 token() {
   request "$base/auth/token" -H 'Content-Type: application/json' \
     --data "$(jq -nc --arg subject "$1" --arg role "$2" '{subject:$subject,roles:[$role]}')" \
-    | jq -er .token
+    | jq -er '.token | strings | select(test("^[A-Za-z0-9_.-]+$"))'
 }
-user_token=$(token "demo-$(date +%s)-$$" USER)
-admin_token=$(token demo-admin ADMIN)
+if ! user_token=$(token "demo-$(date +%s)-$$" USER) || ! admin_token=$(token demo-admin ADMIN); then
+  printf 'Development token endpoint did not return usable tokens.\n' >&2
+  exit 1
+fi
 
 account() {
   request "$base/api/accounts" -H "Authorization: Bearer $user_token" \
-    -H 'Content-Type: application/json' --data '{"currency":"USD"}' | jq -er .id
+    -H 'Content-Type: application/json' --data '{"currency":"USD"}' | jq -er '.id | strings | select(test("^[A-Za-z0-9_-]+$"))'
 }
-from=$(account)
-to=$(account)
+if ! from=$(account) || ! to=$(account); then
+  printf 'Account creation did not return a usable account ID.\n' >&2
+  exit 1
+fi
+if [[ "$from" == "$to" ]]; then
+  printf 'Account creation returned the same ID twice; no funds were deposited.\n' >&2
+  exit 1
+fi
 request "$base/api/accounts/$from/deposits" -H "Authorization: Bearer $admin_token" \
   -H "Idempotency-Key: demo-deposit-$from" -H 'Content-Type: application/json' \
   --data '{"amount":1000}' >/dev/null

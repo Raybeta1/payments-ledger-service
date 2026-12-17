@@ -33,9 +33,15 @@ def next_index(name):
 if path == "/actuator/health":
     result = {"status": "DOWN" if scenario == "unready" else "UP"}
 elif path == "/auth/token":
-    result = {"token": "fixture-token"}
+    result = {"token": [] if scenario == "bad-token" else "fixture-token"}
 elif path == "/api/accounts":
-    result = {"id": ["from", "to"][next_index("accounts") - 1]}
+    index = next_index("accounts")
+    account_id = ["from", "to"][index - 1]
+    if index == 2 and scenario == "duplicate-account":
+        account_id = "from"
+    if index == 1 and scenario == "invalid-account":
+        account_id = []
+    result = {"id": account_id}
 elif path == "/api/accounts/from/deposits":
     result = {"id": "deposit"}
 elif path == "/api/transfers":
@@ -87,6 +93,24 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Ledger not ready", result.stderr)
         self.assertEqual(requests, ["/actuator/health"])
+
+    def test_malformed_token_stops_before_creating_accounts(self):
+        result, requests = self.run_smoke("bad-token")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not return usable tokens", result.stderr)
+        self.assertEqual(requests, ["/actuator/health", "/auth/token"])
+
+    def test_invalid_account_id_stops_before_deposit(self):
+        result, requests = self.run_smoke("invalid-account")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not return a usable account ID", result.stderr)
+        self.assertNotIn("/api/accounts/from/deposits", requests)
+
+    def test_same_account_id_twice_stops_before_deposit(self):
+        result, requests = self.run_smoke("duplicate-account")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("returned the same ID twice", result.stderr)
+        self.assertNotIn("/api/accounts/from/deposits", requests)
 
     def test_missing_replay_fails_before_reporting_success(self):
         result, _ = self.run_smoke("no-replay")
