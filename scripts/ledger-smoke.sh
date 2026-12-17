@@ -60,9 +60,15 @@ assert_replayed() {
   fi
 }
 
-first=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)')
+if ! first=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)'); then
+  printf 'First transfer did not return a usable transfer ID.\n' >&2
+  exit 1
+fi
 assert_replayed false
-retry=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)')
+if ! retry=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)'); then
+  printf 'Retry did not return a usable transfer ID.\n' >&2
+  exit 1
+fi
 assert_replayed true
 if [[ "$first" != "$retry" ]]; then
   printf 'Retry returned a different transfer ID.\n' >&2

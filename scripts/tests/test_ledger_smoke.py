@@ -54,7 +54,12 @@ elif path == "/api/transfers":
     Path(args[args.index("-D") + 1]).write_bytes(
         ("HTTP/1.1 201 Created\\r\\nidempotent-replayed: " + str(replayed).lower() + "\\r\\n\\r\\n").encode()
     )
-    result = {"id": "transfer"}
+    transfer_id = "transfer"
+    if attempt == 2 and scenario == "different-transfer":
+        transfer_id = "another-transfer"
+    if attempt == 1 and scenario == "invalid-transfer":
+        transfer_id = None
+    result = {"id": transfer_id}
 elif path in ("/api/accounts/from", "/api/accounts/to"):
     result = {"balance": (749 if scenario == "bad-balance" else 750)
                          if path.endswith("/from") else 250}
@@ -117,6 +122,18 @@ class LedgerSmokeTest(unittest.TestCase):
         result, _ = self.run_smoke("no-replay")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Expected Idempotent-Replayed: true", result.stderr)
+
+    def test_bad_initial_transfer_id_does_not_send_retry(self):
+        result, requests = self.run_smoke("invalid-transfer")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("First transfer did not return a usable transfer ID", result.stderr)
+        self.assertEqual(requests.count("/api/transfers"), 1)
+
+    def test_replay_with_different_transfer_id_is_rejected(self):
+        result, requests = self.run_smoke("different-transfer")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Retry returned a different transfer ID", result.stderr)
+        self.assertNotIn("/api/accounts/from", requests)
 
     def test_balance_mismatch_reports_account_and_expected_units(self):
         result, requests = self.run_smoke("bad-balance")
