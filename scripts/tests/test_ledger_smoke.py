@@ -69,6 +69,14 @@ elif path in ("/api/accounts/from/entries", "/api/accounts/to/entries"):
     assert url.query == "limit=1"
     result = [{"transferId": "transfer", "amount": 249 if scenario == "bad-entry" else 250,
                "direction": "DEBIT" if "/from/" in path else "CREDIT"}]
+elif path == "/api/transfers/transfer":
+    attempt = next_index("settlement")
+    status = "SETTLED" if attempt > 1 else "POSTED"
+    if scenario == "settlement-stuck":
+        status = "POSTED"
+    if scenario == "settlement-failed":
+        status = "SETTLEMENT_FAILED"
+    result = {"id": "transfer", "status": status}
 elif path == "/api/admin/ledger/verify":
     result = {"consistent": scenario != "bad-audit"}
 else:
@@ -98,6 +106,7 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Ledger smoke passed", result.stdout)
         self.assertEqual(requests.count("/api/transfers"), 2)
+        self.assertNotIn("/api/transfers/transfer", requests)
 
     def test_unready_service_prevents_writes(self):
         result, requests = self.run_smoke("unready")
@@ -163,6 +172,25 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertIn("DEBIT posting check failed for account from", result.stderr)
         self.assertIn("/api/accounts/from/entries", requests)
         self.assertNotIn("/api/admin/ledger/verify", requests)
+
+    def test_settlement_wait_polls_the_original_transfer(self):
+        result, requests = self.run_smoke("healthy", "--wait-settlement")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Transfer transfer settled", result.stdout)
+        self.assertEqual(requests.count("/api/transfers"), 2)
+        self.assertEqual(requests.count("/api/transfers/transfer"), 2)
+
+    def test_failed_settlement_stops_immediately(self):
+        result, requests = self.run_smoke("settlement-failed", "--wait-settlement")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Settlement failed for transfer", result.stderr)
+        self.assertEqual(requests.count("/api/transfers/transfer"), 1)
+
+    def test_settlement_poll_is_bounded(self):
+        result, requests = self.run_smoke("settlement-stuck", "--wait-settlement")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Timed out waiting for settlement", result.stderr)
+        self.assertEqual(requests.count("/api/transfers/transfer"), 30)
 
     def test_inconsistent_audit_fails(self):
         result, requests = self.run_smoke("bad-audit")
