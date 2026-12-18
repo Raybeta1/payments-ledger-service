@@ -2,6 +2,13 @@
 # Disposable local Compose stack only.
 set -euo pipefail
 base=http://127.0.0.1:8080
+wait_ready=false
+for option in "$@"; do
+  case "$option" in
+    --wait-ready) wait_ready=true ;;
+    *) printf 'Usage: bash scripts/ledger-smoke.sh [--wait-ready]\n' >&2; exit 2 ;;
+  esac
+done
 
 for tool in curl jq; do
   command -v "$tool" >/dev/null || { printf 'Required command missing: %s\n' "$tool" >&2; exit 1; }
@@ -12,7 +19,27 @@ request() {
 }
 
 # Fail before writing demo records when the service is not ready.
-if ! request "$base/actuator/health" | jq -e '.status == "UP"' >/dev/null; then
+ready() {
+  request "$base/actuator/health" 2>/dev/null | jq -e '.status == "UP"' >/dev/null
+}
+
+wait_until_ready() {
+  local attempts=1
+  if "$wait_ready"; then
+    attempts=30
+  fi
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if ready; then
+      return 0
+    fi
+    if ((attempt < attempts)); then
+      sleep 2
+    fi
+  done
+  return 1
+}
+
+if ! wait_until_ready; then
   printf 'Ledger not ready at %s. Check docker compose logs app.\n' "$base" >&2
   exit 1
 fi

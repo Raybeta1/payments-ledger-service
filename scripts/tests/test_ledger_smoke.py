@@ -31,7 +31,9 @@ def next_index(name):
     return count
 
 if path == "/actuator/health":
-    result = {"status": "DOWN" if scenario == "unready" else "UP"}
+    attempt = next_index("health")
+    down = scenario == "unready" or (scenario == "slow-start" and attempt < 3)
+    result = {"status": "DOWN" if down else "UP"}
 elif path == "/auth/token":
     result = {"token": [] if scenario == "bad-token" else "fixture-token"}
 elif path == "/api/accounts":
@@ -76,15 +78,18 @@ print(json.dumps(result))
 
 
 class LedgerSmokeTest(unittest.TestCase):
-    def run_smoke(self, scenario):
+    def run_smoke(self, scenario, *options):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             curl = base / "curl"
             curl.write_text(CURL_FIXTURE)
             curl.chmod(0o700)
+            sleep = base / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n")
+            sleep.chmod(0o700)
             env = dict(os.environ, PATH=f"{base}:{os.environ['PATH']}",
                        SMOKE_SCENARIO=scenario, SMOKE_STATE=directory)
-            result = subprocess.run(["bash", str(SMOKE)], env=env, text=True,
+            result = subprocess.run(["bash", str(SMOKE), *options], env=env, text=True,
                                     capture_output=True, timeout=15)
             return result, (base / "requests").read_text().splitlines()
 
@@ -99,6 +104,17 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Ledger not ready", result.stderr)
         self.assertEqual(requests, ["/actuator/health"])
+
+    def test_waits_until_ready_before_writing(self):
+        result, requests = self.run_smoke("slow-start", "--wait-ready")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(requests[:4], ["/actuator/health"] * 3 + ["/auth/token"])
+
+    def test_readiness_wait_is_bounded_and_does_not_write(self):
+        result, requests = self.run_smoke("unready", "--wait-ready")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ledger not ready", result.stderr)
+        self.assertEqual(requests, ["/actuator/health"] * 30)
 
     def test_malformed_token_stops_before_creating_accounts(self):
         result, requests = self.run_smoke("bad-token")
