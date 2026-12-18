@@ -22,3 +22,19 @@ jobs:
         with:
           name: jacoco-report
           path: target/site/jacoco/
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the local Compose stack
+        run: docker compose up -d --build
+      - name: Verify live ledger and settlement
+        run: timeout 180s bash scripts/ledger-smoke.sh --wait-ready --wait-settlement
+      - name: Collect Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=150
+      - name: Remove the disposable Compose stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans
