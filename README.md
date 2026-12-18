@@ -52,9 +52,21 @@ bash scripts/ledger-smoke.sh
 ```
 
 The script checks the replay headers, transfer ID, resulting balances, debit
-and credit entries, and ledger audit. It does not wait for settlement. Amounts are in
-cents, so the expected balances are $7.50 and $2.50. Stop the local stack with
-`docker compose down` when finished.
+and credit entries, and ledger audit. Amounts are in cents, so the expected balances are $7.50 and $2.50.
+
+To wait for startup and then verify that the same transfer settles through Kafka:
+
+```bash
+bash scripts/ledger-smoke.sh --wait-ready --wait-settlement
+```
+
+Both waits are bounded. Without these flags the script checks readiness once and
+does not wait for settlement. The settlement check polls the existing transfer;
+it does not send another payment. If the ledger posts but settlement times out,
+check `docker compose logs app kafka` before rerunning the demo. CI runs this
+path against a disposable Compose stack, separately from Maven tests.
+
+Stop the local stack with `docker compose down` when finished.
 
 ## Tests
 
