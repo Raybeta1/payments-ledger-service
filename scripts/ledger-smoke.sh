@@ -2,6 +2,15 @@
 # Disposable local Compose stack only.
 set -euo pipefail
 base=http://127.0.0.1:8080
+wait_ready=false
+wait_settlement=false
+for option in "$@"; do
+  case "$option" in
+    --wait-ready) wait_ready=true ;;
+    --wait-settlement) wait_settlement=true ;;
+    *) printf 'Usage: bash scripts/ledger-smoke.sh [--wait-ready] [--wait-settlement]\n' >&2; exit 2 ;;
+  esac
+done
 
 for tool in curl jq; do
   command -v "$tool" >/dev/null || { printf 'Required command missing: %s\n' "$tool" >&2; exit 1; }
@@ -12,7 +21,27 @@ request() {
 }
 
 # Fail before writing demo records when the service is not ready.
-if ! request "$base/actuator/health" | jq -e '.status == "UP"' >/dev/null; then
+ready() {
+  request "$base/actuator/health" 2>/dev/null | jq -e '.status == "UP"' >/dev/null
+}
+
+wait_until_ready() {
+  local attempts=1
+  if "$wait_ready"; then
+    attempts=30
+  fi
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if ready; then
+      return 0
+    fi
+    if ((attempt < attempts)); then
+      sleep 2
+    fi
+  done
+  return 1
+}
+
+if ! wait_until_ready; then
   printf 'Ledger not ready at %s. Check docker compose logs app.\n' "$base" >&2
   exit 1
 fi
@@ -60,12 +89,12 @@ assert_replayed() {
   fi
 }
 
-if ! first=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)'); then
+if ! first=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0 and (test("[^A-Za-z0-9_-]") | not))'); then
   printf 'First transfer did not return a usable transfer ID.\n' >&2
   exit 1
 fi
 assert_replayed false
-if ! retry=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0)'); then
+if ! retry=$(transfer -D "$tmp_headers" | jq -er '.id | strings | select(length > 0 and (test("[^A-Za-z0-9_-]") | not))'); then
   printf 'Retry did not return a usable transfer ID.\n' >&2
   exit 1
 fi
@@ -98,5 +127,32 @@ if ! request "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_to
   | jq -e '.consistent == true' >/dev/null; then
   printf 'Ledger audit failed. Inspect /api/admin/ledger/verify locally.\n' >&2
   exit 1
+fi
+if "$wait_settlement"; then
+  status=POSTED
+  for ((attempt = 1; attempt <= 30; attempt++)); do
+    if ! status=$(request "$base/api/transfers/$first" -H "Authorization: Bearer $user_token" \
+      | jq -er --arg id "$first" 'select(.id == $id) | .status | strings'); then
+      printf 'Could not read settlement status for transfer %s.\n' "$first" >&2
+      exit 1
+    fi
+    case "$status" in
+      SETTLED) break ;;
+      SETTLEMENT_FAILED)
+        printf 'Settlement failed for transfer %s.\n' "$first" >&2
+        exit 1
+        ;;
+      POSTED) ;;
+      *) printf 'Unexpected settlement status for transfer %s.\n' "$first" >&2; exit 1 ;;
+    esac
+    if ((attempt < 30)); then
+      sleep 2
+    fi
+  done
+  if [[ "$status" != SETTLED ]]; then
+    printf 'Timed out waiting for settlement of transfer %s.\n' "$first" >&2
+    exit 1
+  fi
+  printf 'Transfer %s settled.\n' "$first"
 fi
 printf 'Ledger smoke passed for transfer %s: replay, balances, postings and audit verified.\n' "$first"

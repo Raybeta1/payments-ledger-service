@@ -1,0 +1,9 @@
+# Include only files needed by the image build.
+**
+!Dockerfile
+!mvnw
+!pom.xml
+!.mvn/
+!.mvn/**
+!src/
+!src/**

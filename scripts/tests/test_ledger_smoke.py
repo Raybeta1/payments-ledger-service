@@ -31,7 +31,9 @@ def next_index(name):
     return count
 
 if path == "/actuator/health":
-    result = {"status": "DOWN" if scenario == "unready" else "UP"}
+    attempt = next_index("health")
+    down = scenario == "unready" or (scenario == "slow-start" and attempt < 3)
+    result = {"status": "DOWN" if down else "UP"}
 elif path == "/auth/token":
     result = {"token": [] if scenario == "bad-token" else "fixture-token"}
 elif path == "/api/accounts":
@@ -67,6 +69,14 @@ elif path in ("/api/accounts/from/entries", "/api/accounts/to/entries"):
     assert url.query == "limit=1"
     result = [{"transferId": "transfer", "amount": 249 if scenario == "bad-entry" else 250,
                "direction": "DEBIT" if "/from/" in path else "CREDIT"}]
+elif path == "/api/transfers/transfer":
+    attempt = next_index("settlement")
+    status = "SETTLED" if attempt > 1 else "POSTED"
+    if scenario == "settlement-stuck":
+        status = "POSTED"
+    if scenario == "settlement-failed":
+        status = "SETTLEMENT_FAILED"
+    result = {"id": "transfer", "status": status}
 elif path == "/api/admin/ledger/verify":
     result = {"consistent": scenario != "bad-audit"}
 else:
@@ -76,15 +86,18 @@ print(json.dumps(result))
 
 
 class LedgerSmokeTest(unittest.TestCase):
-    def run_smoke(self, scenario):
+    def run_smoke(self, scenario, *options):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             curl = base / "curl"
             curl.write_text(CURL_FIXTURE)
             curl.chmod(0o700)
+            sleep = base / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n")
+            sleep.chmod(0o700)
             env = dict(os.environ, PATH=f"{base}:{os.environ['PATH']}",
                        SMOKE_SCENARIO=scenario, SMOKE_STATE=directory)
-            result = subprocess.run(["bash", str(SMOKE)], env=env, text=True,
+            result = subprocess.run(["bash", str(SMOKE), *options], env=env, text=True,
                                     capture_output=True, timeout=15)
             return result, (base / "requests").read_text().splitlines()
 
@@ -93,12 +106,24 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Ledger smoke passed", result.stdout)
         self.assertEqual(requests.count("/api/transfers"), 2)
+        self.assertNotIn("/api/transfers/transfer", requests)
 
     def test_unready_service_prevents_writes(self):
         result, requests = self.run_smoke("unready")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Ledger not ready", result.stderr)
         self.assertEqual(requests, ["/actuator/health"])
+
+    def test_waits_until_ready_before_writing(self):
+        result, requests = self.run_smoke("slow-start", "--wait-ready")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(requests[:4], ["/actuator/health"] * 3 + ["/auth/token"])
+
+    def test_readiness_wait_is_bounded_and_does_not_write(self):
+        result, requests = self.run_smoke("unready", "--wait-ready")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ledger not ready", result.stderr)
+        self.assertEqual(requests, ["/actuator/health"] * 30)
 
     def test_malformed_token_stops_before_creating_accounts(self):
         result, requests = self.run_smoke("bad-token")
@@ -147,6 +172,25 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertIn("DEBIT posting check failed for account from", result.stderr)
         self.assertIn("/api/accounts/from/entries", requests)
         self.assertNotIn("/api/admin/ledger/verify", requests)
+
+    def test_settlement_wait_polls_the_original_transfer(self):
+        result, requests = self.run_smoke("healthy", "--wait-settlement")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Transfer transfer settled", result.stdout)
+        self.assertEqual(requests.count("/api/transfers"), 2)
+        self.assertEqual(requests.count("/api/transfers/transfer"), 2)
+
+    def test_failed_settlement_stops_immediately(self):
+        result, requests = self.run_smoke("settlement-failed", "--wait-settlement")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Settlement failed for transfer", result.stderr)
+        self.assertEqual(requests.count("/api/transfers/transfer"), 1)
+
+    def test_settlement_poll_is_bounded(self):
+        result, requests = self.run_smoke("settlement-stuck", "--wait-settlement")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Timed out waiting for settlement", result.stderr)
+        self.assertEqual(requests.count("/api/transfers/transfer"), 30)
 
     def test_inconsistent_audit_fails(self):
         result, requests = self.run_smoke("bad-audit")
