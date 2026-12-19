@@ -102,9 +102,16 @@ For Redis outages and throttle signals, see the [rate-limit runbook](docs/rate-l
 ## Load test
 
 Run k6 against a disposable local stack. Its setup creates two funded accounts
-per virtual user. For a quick local smoke run, start with `-e VUS=1 -e DURATION=5s`.
-Transfer thresholds exclude setup traffic and require successful transfer
-responses; the 50-VU example is not a throughput claim. Redis throttling can
+per virtual user. For a low-rate contract check rather than a throughput test:
+
+```bash
+k6 run -e VUS=1 -e DURATION=5s -e PACE_SECONDS=0.25 load/transfers.js
+```
+
+`PACE_SECONDS` adds a per-VU delay after each transfer and a setup delay after
+each deposit. Leave it unset for the unpaced load run below. Every run creates
+fresh data; tear down the disposable stack when finished. Transfer thresholds
+exclude setup traffic and count only responses that match the posted request; the 50-VU example is not a throughput claim. Redis throttling can
 legitimately cause a test failure: check for HTTP 429 and compare
 [the rate-limit counters](docs/rate-limit-operations.md) before attributing it
 to the database.

@@ -6,14 +6,21 @@
 // user gets its own identity and two funded accounts, and moves money back
 // and forth between them with a fresh Idempotency-Key per request.
 import http from 'k6/http';
-import { check } from 'k6';
+import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
+import { isPostedTransfer } from './transfer-contract.mjs';
 
 const BASE = __ENV.BASE_URL || 'http://localhost:8080';
 const rawVus = __ENV.VUS || '50';
 const VUS = Number(rawVus);
 if (!/^[1-9][0-9]*$/.test(rawVus) || !Number.isSafeInteger(VUS)) {
   throw new Error('VUS must be a positive integer');
+}
+
+const pace = __ENV.PACE_SECONDS ?? '0';
+const pause = Number(pace);
+if (!/^[0-9]+(?:\.[0-9]+)?$/.test(pace) || !Number.isFinite(pause) || pause > 60) {
+  throw new Error('PACE_SECONDS must be a number between 0 and 60');
 }
 
 export const options = {
@@ -70,10 +77,11 @@ function uuid() {
 }
 
 export function setup() {
-  const admin = token('k6-admin', ['ADMIN']);
+  const runId = uuid();
+  const admin = token(`k6-admin-${runId}`, ['ADMIN']);
   const users = [];
   for (let i = 0; i < VUS; i++) {
-    const tok = token(`k6-user-${i}-${Date.now()}`, ['USER']);
+    const tok = token(`k6-user-${runId}-${i}`, ['USER']);
     const accts = [];
     for (let j = 0; j < 2; j++) {
       const r = http.post(`${BASE}/api/accounts`, JSON.stringify({ currency: 'USD' }), headers(tok));
@@ -83,6 +91,7 @@ export function setup() {
       const deposit = http.post(`${BASE}/api/accounts/${accts[j]}/deposits`, JSON.stringify({ amount: 1000000000 }),
         headers(admin, uuid()));
       expectStatus(deposit, 201, `fund ${step}`);
+      if (pause > 0) sleep(pause);
     }
     users.push({ tok, accts });
   }
@@ -92,23 +101,17 @@ export function setup() {
 export default function (data) {
   const u = data.users[(__VU - 1) % data.users.length];
   const dir = Math.random() < 0.5;
-  const body = JSON.stringify({
+  const request = {
     fromAccountId: u.accts[dir ? 0 : 1],
     toAccountId: u.accts[dir ? 1 : 0],
     amount: 1 + Math.floor(Math.random() * 1000),
     currency: 'USD',
-  });
-  const r = http.post(`${BASE}/api/transfers`, body,
+  };
+  const r = http.post(`${BASE}/api/transfers`, JSON.stringify(request),
     Object.assign(headers(u.tok, uuid()), { tags: { name: 'transfer' } }));
-  if (check(r, { 'transfer returned a new transfer ID': (res) => {
-    if (res.status !== 201) return false;
-    try {
-      const id = res.json('id');
-      return typeof id === 'string' && id.length > 0;
-    } catch (_) {
-      return false;
-    }
-  } }, { phase: 'transfer' })) {
+  if (check(r, { 'transfer posted as requested': (res) => isPostedTransfer(res, request) },
+    { phase: 'transfer' })) {
     transfers.add(1);
   }
+  if (pause > 0) sleep(pause);
 }
