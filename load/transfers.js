@@ -8,6 +8,7 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
+import { isPostedTransfer } from './transfer-contract.mjs';
 
 const BASE = __ENV.BASE_URL || 'http://localhost:8080';
 const rawVus = __ENV.VUS || '50';
@@ -92,23 +93,16 @@ export function setup() {
 export default function (data) {
   const u = data.users[(__VU - 1) % data.users.length];
   const dir = Math.random() < 0.5;
-  const body = JSON.stringify({
+  const request = {
     fromAccountId: u.accts[dir ? 0 : 1],
     toAccountId: u.accts[dir ? 1 : 0],
     amount: 1 + Math.floor(Math.random() * 1000),
     currency: 'USD',
-  });
-  const r = http.post(`${BASE}/api/transfers`, body,
+  };
+  const r = http.post(`${BASE}/api/transfers`, JSON.stringify(request),
     Object.assign(headers(u.tok, uuid()), { tags: { name: 'transfer' } }));
-  if (check(r, { 'transfer returned a new transfer ID': (res) => {
-    if (res.status !== 201) return false;
-    try {
-      const id = res.json('id');
-      return typeof id === 'string' && id.length > 0;
-    } catch (_) {
-      return false;
-    }
-  } }, { phase: 'transfer' })) {
+  if (check(r, { 'transfer posted as requested': (res) => isPostedTransfer(res, request) },
+    { phase: 'transfer' })) {
     transfers.add(1);
   }
 }
