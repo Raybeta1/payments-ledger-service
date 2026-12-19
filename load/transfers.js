@@ -6,7 +6,7 @@
 // user gets its own identity and two funded accounts, and moves money back
 // and forth between them with a fresh Idempotency-Key per request.
 import http from 'k6/http';
-import { check } from 'k6';
+import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 import { isPostedTransfer } from './transfer-contract.mjs';
 
@@ -15,6 +15,12 @@ const rawVus = __ENV.VUS || '50';
 const VUS = Number(rawVus);
 if (!/^[1-9][0-9]*$/.test(rawVus) || !Number.isSafeInteger(VUS)) {
   throw new Error('VUS must be a positive integer');
+}
+
+const pace = __ENV.PACE_SECONDS ?? '0';
+const pause = Number(pace);
+if (!/^[0-9]+(?:\.[0-9]+)?$/.test(pace) || !Number.isFinite(pause) || pause > 60) {
+  throw new Error('PACE_SECONDS must be a number between 0 and 60');
 }
 
 export const options = {
@@ -105,4 +111,5 @@ export default function (data) {
     { phase: 'transfer' })) {
     transfers.add(1);
   }
+  if (pause > 0) sleep(pause);
 }
