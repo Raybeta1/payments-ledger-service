@@ -77,10 +77,11 @@ function uuid() {
 }
 
 export function setup() {
-  const admin = token('k6-admin', ['ADMIN']);
+  const runId = uuid();
+  const admin = token(`k6-admin-${runId}`, ['ADMIN']);
   const users = [];
   for (let i = 0; i < VUS; i++) {
-    const tok = token(`k6-user-${i}-${Date.now()}`, ['USER']);
+    const tok = token(`k6-user-${runId}-${i}`, ['USER']);
     const accts = [];
     for (let j = 0; j < 2; j++) {
       const r = http.post(`${BASE}/api/accounts`, JSON.stringify({ currency: 'USD' }), headers(tok));
@@ -90,6 +91,7 @@ export function setup() {
       const deposit = http.post(`${BASE}/api/accounts/${accts[j]}/deposits`, JSON.stringify({ amount: 1000000000 }),
         headers(admin, uuid()));
       expectStatus(deposit, 201, `fund ${step}`);
+      if (pause > 0) sleep(pause);
     }
     users.push({ tok, accts });
   }
