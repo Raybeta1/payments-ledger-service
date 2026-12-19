@@ -13,6 +13,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Test k6 response assertions
+        run: node --test load/transfer-contract.test.mjs
       - name: Test local ledger smoke script
         run: python3 scripts/tests/test_ledger_smoke.py
       # Testcontainers uses the runner's Docker daemon for PostgreSQL, Kafka and Redis.
