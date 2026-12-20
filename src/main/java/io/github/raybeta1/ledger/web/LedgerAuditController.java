@@ -1,6 +1,7 @@
 package io.github.raybeta1.ledger.web;
 
 import java.math.BigDecimal;
+import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,9 +18,17 @@ public class LedgerAuditController {
      * @param totalCredits           sum of all CREDIT entries; equals totalDebits
      * @param accountsOutOfBalance   accounts whose cached balance differs from the sum of their entries
      * @param unbalancedTransfers    transfers with incorrect posting accounts, amounts or currency
+     * @param byCurrency             balances and postings grouped by the currency of their account
      */
     public record LedgerReport(BigDecimal totalBalance, BigDecimal totalDebits, BigDecimal totalCredits, long accountsOutOfBalance,
-                               long unbalancedTransfers, boolean consistent) {}
+                               long unbalancedTransfers, boolean consistent, List<CurrencyTotals> byCurrency) {}
+
+    public record CurrencyTotals(String currency, BigDecimal totalBalance, BigDecimal totalDebits,
+                                 BigDecimal totalCredits) {
+        boolean balanced() {
+            return totalBalance.signum() == 0 && totalDebits.compareTo(totalCredits) == 0;
+        }
+    }
 
     private final JdbcTemplate jdbc;
 
@@ -30,11 +39,34 @@ public class LedgerAuditController {
     @GetMapping("/api/admin/ledger/verify")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ) // one consistent snapshot
     public LedgerReport verify() {
-        BigDecimal total = jdbc.queryForObject("select coalesce(sum(balance), 0) from accounts", BigDecimal.class);
-        BigDecimal debits = jdbc.queryForObject(
-                "select coalesce(sum(amount), 0) from ledger_entries where direction = 'DEBIT'", BigDecimal.class);
-        BigDecimal credits = jdbc.queryForObject(
-                "select coalesce(sum(amount), 0) from ledger_entries where direction = 'CREDIT'", BigDecimal.class);
+        List<CurrencyTotals> currencies = jdbc.query("""
+                with balances as (
+                    select currency, sum(balance) as balance
+                    from accounts
+                    group by currency
+                ), postings as (
+                    select a.currency,
+                           sum(e.amount) filter (where e.direction = 'DEBIT') as debits,
+                           sum(e.amount) filter (where e.direction = 'CREDIT') as credits
+                    from ledger_entries e
+                    join accounts a on a.id = e.account_id
+                    group by a.currency
+                )
+                select b.currency, b.balance, coalesce(p.debits, 0) as debits,
+                       coalesce(p.credits, 0) as credits
+                from balances b
+                left join postings p on p.currency = b.currency
+                order by b.currency
+                """, (rs, row) -> new CurrencyTotals(rs.getString("currency"), rs.getBigDecimal("balance"),
+                rs.getBigDecimal("debits"), rs.getBigDecimal("credits")));
+        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal debits = BigDecimal.ZERO;
+        BigDecimal credits = BigDecimal.ZERO;
+        for (CurrencyTotals currency : currencies) {
+            total = total.add(currency.totalBalance());
+            debits = debits.add(currency.totalDebits());
+            credits = credits.add(currency.totalCredits());
+        }
         long badAccounts = jdbc.queryForObject("""
                 select count(*) from accounts a
                 where a.balance <> coalesce((select sum(case when e.direction = 'CREDIT' then e.amount else -e.amount end)
@@ -56,7 +88,7 @@ public class LedgerAuditController {
                                             and e.amount = t.amount) <> 1
                 )
                 """, Long.class);
-        boolean ok = total.signum() == 0 && debits.compareTo(credits) == 0 && badAccounts == 0 && badTransfers == 0;
-        return new LedgerReport(total, debits, credits, badAccounts, badTransfers, ok);
+        boolean ok = badAccounts == 0 && badTransfers == 0 && currencies.stream().allMatch(CurrencyTotals::balanced);
+        return new LedgerReport(total, debits, credits, badAccounts, badTransfers, ok, List.copyOf(currencies));
     }
 }
