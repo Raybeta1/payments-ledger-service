@@ -10,7 +10,15 @@ the report to a newer point in time.
 | `totalDebits` / `totalCredits` | Equal. These are cumulative posting totals, not current balances. |
 | `accountsOutOfBalance` | Zero: each stored balance reconciles to the signed sum of its entries. |
 | `unbalancedTransfers` | Zero: each transfer has the exact debit and credit accounts and amount, with no extra entry, and the transfer currency matches both accounts. |
+| `byCurrency` | One row per account currency, ordered by currency code. Within each row, balance is zero and debits equal credits. |
 | `consistent` | True only when all the checks above hold. |
+
+Use `byCurrency` for reconciliation. Each row uses that currency's minor
+units and groups postings by their account's currency. The existing top-level
+totals are retained for compatibility; they add raw minor-unit counts and
+are not converted to a common currency. Different currency imbalances can
+offset in a top-level sum. A currency with accounts but no postings appears
+with zero debit and credit totals; an empty ledger returns `byCurrency: []`.
 
 Read the numeric fields as exact integers. The aggregate debit and credit
 totals can outgrow a signed 64-bit account balance; clients should not round
