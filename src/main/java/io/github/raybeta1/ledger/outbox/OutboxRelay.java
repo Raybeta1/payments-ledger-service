@@ -56,6 +56,10 @@ public class OutboxRelay {
         this.published = Counter.builder("ledger.outbox.published").register(meters);
         this.failedPolls = Counter.builder("ledger.outbox.poll.failures").register(meters);
         Gauge.builder("ledger.outbox.pending", outbox, OutboxRepository::countByPublishedAtIsNull).register(meters);
+        Gauge.builder("ledger.outbox.oldest.pending.age", outbox, OutboxRepository::oldestPendingAgeSeconds)
+                .baseUnit("seconds")
+                .description("Age of the oldest unpublished outbox event, or zero if none")
+                .register(meters);
     }
 
     @Scheduled(fixedDelayString = "${ledger.outbox.poll-interval-ms:100}")
