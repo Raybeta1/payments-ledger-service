@@ -16,6 +16,17 @@ A successful transfer response confirms that the ledger posted the transfer. It 
 4. Check `ledger.outbox.pending`, `ledger.outbox.published`, and the settlement counters for successes, duplicates, and failures through Actuator or Prometheus. A growing pending count points to publication lag; it doesn't prove any event was lost.
 5. Use the transfer ID to correlate the transfer with the broker message key. Identify a specific event with its event ID; duplicates can occur when the broker acknowledges a publish before the relay's database transaction commits.
 
+Check `ledger.outbox.oldest.pending.age` (seconds) alongside the count. A
+small backlog with steadily rising age can still mean a stuck publisher.
+The gauge is zero when no rows are pending, ignores published history, and
+is not Kafka consumer lag. Both outbox gauges observe the shared database;
+do not sum them across relay instances.
+
+The relay waits up to ten seconds for Kafka acknowledgements per batch
+after issuing the sends. This does not include producer time spent admitting
+the sends. If a wait times out, the batch remains pending and a later poll
+can retry it; Kafka may already have acknowledged some of its events.
+
 If `ledger.outbox.poll.failures` keeps rising, check the application log
 for the specific database or Kafka error. This counter increments once per
 failed scheduled poll, not once per unpublished event. A full poll drains at

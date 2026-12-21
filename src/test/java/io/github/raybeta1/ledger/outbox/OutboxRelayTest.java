@@ -3,6 +3,8 @@ package io.github.raybeta1.ledger.outbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
@@ -18,14 +20,54 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class OutboxRelayTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void acknowledgementTimeoutDoesNotMarkAnAlreadyAcknowledgedRowPublished() throws Exception {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        var first = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        var second = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        var acknowledged = (CompletableFuture<SendResult<String, String>>) mock(CompletableFuture.class);
+        var timedOut = (CompletableFuture<SendResult<String, String>>) mock(CompletableFuture.class);
+        when(repository.claimBatch(10)).thenReturn(List.of(first, second));
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(acknowledged, timedOut);
+        when(timedOut.get(anyLong(), eq(TimeUnit.NANOSECONDS))).thenThrow(new TimeoutException());
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        var meters = new SimpleMeterRegistry();
+        try {
+            var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
+            assertThatThrownBy(relay::relayBatch).hasCauseInstanceOf(TimeoutException.class);
+            var firstWait = ArgumentCaptor.forClass(Long.class);
+            var secondWait = ArgumentCaptor.forClass(Long.class);
+            verify(acknowledged).get(firstWait.capture(), eq(TimeUnit.NANOSECONDS));
+            verify(timedOut).get(secondWait.capture(), eq(TimeUnit.NANOSECONDS));
+            assertThat(firstWait.getValue()).isBetween(0L, TimeUnit.SECONDS.toNanos(10));
+            assertThat(secondWait.getValue()).isBetween(0L, firstWait.getValue());
+            assertThat(first.getPublishedAt()).isNull();
+            assertThat(second.getPublishedAt()).isNull();
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            meters.close();
+        }
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void interruptedSchedulerDoesNotClaimAnotherBatch() {

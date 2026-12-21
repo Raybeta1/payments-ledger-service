@@ -22,4 +22,13 @@ public interface OutboxRepository extends JpaRepository<OutboxEvent, UUID> {
     List<OutboxEvent> claimBatch(@Param("limit") int limit);
 
     long countByPublishedAtIsNull();
+
+    /** Oldest unpublished row, measured on the database clock. */
+    @Query(value = """
+            select cast(greatest(0, coalesce(extract(epoch from (statement_timestamp() - min(created_at))), 0))
+                        as double precision)
+            from outbox_events
+            where published_at is null
+            """, nativeQuery = true)
+    double oldestPendingAgeSeconds();
 }
