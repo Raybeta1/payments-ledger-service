@@ -38,6 +38,7 @@ public class OutboxRelay {
     public static final String EVENT_ID_HEADER = "event-id";
     public static final String EVENT_TYPE_HEADER = "event-type";
     static final int MAX_BATCHES_PER_POLL = 10;
+    private static final long ACK_WAIT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
 
     private final OutboxRepository outbox;
@@ -89,9 +90,12 @@ public class OutboxRelay {
                 rec.headers().add(EVENT_TYPE_HEADER, e.getEventType().getBytes(StandardCharsets.UTF_8));
                 sends.add(kafka.send(rec));
             }
+            // A single monotonic budget bounds waiting for all acknowledgements, not each send.
+            long waitStarted = System.nanoTime();
             for (CompletableFuture<SendResult<String, String>> f : sends) {
                 try {
-                    f.get(10, TimeUnit.SECONDS); // acks=all: durable in Kafka before we mark it
+                    long remaining = Math.max(0, ACK_WAIT_NANOS - (System.nanoTime() - waitStarted));
+                    f.get(remaining, TimeUnit.NANOSECONDS); // acks=all: durable in Kafka before we mark it
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException("interrupted while waiting for kafka publish", ex);
