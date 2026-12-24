@@ -37,6 +37,31 @@ If dead-letter publication fails, the consumer treats recovery as failed.
 Check the health of the broker and the dead-letter topic before assuming
 there is a DLT record for the source event.
 
+## Check durable settlement records
+
+Use the administrator-only `GET /api/admin/ledger/settlements` endpoint for
+a single database statement's snapshot, rather than summing process counters
+that may have reset.
+
+| Field | Meaning |
+| --- | --- |
+| `posted` | Count of transfers, including deposits, still awaiting settlement. |
+| `settled` / `settlementFailed` | The two terminal status counts. |
+| `oldestPostedAgeSeconds` | Age of the oldest pending transfer on the database clock, zero when none or if the clock is behind its creation time. |
+| `unknownStatus` | Rows whose status is not one of the three known states. |
+| `missingRecords` | Transfers marked settled without their settlement row. |
+| `unexpectedRecords` | Settlement rows linked to transfers not marked settled. |
+| `timestampMismatches` | Settled transfers without a settlement timestamp, disagreements between the two stored timestamps, or a non-settled transfer with a settlement timestamp. |
+| `recordsConsistent` | All four diagnostic discrepancy counts are zero. |
+
+These checks do not contact the gateway, prove that an external payment settled,
+or repair discrepancies. A terminal failure can have consistent records.
+Compare pending age with the outbox age: once an event is published, settlement
+may still take time in the consumer. Neither value by itself measures Kafka
+offset lag. The report scans stored transfer and settlement data; use it for
+diagnostics, not as a high-frequency liveness probe. Run the accounting audit
+separately for debit and credit invariants.
+
 ## What the counters can tell you
 
 - `ledger.transfers.posted` counts committed ledger writes, including deposits.
