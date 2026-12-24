@@ -68,6 +68,39 @@ class SettlementAuditTest extends IntegrationTest {
     }
 
     @Test
+    void healthyPendingAndTerminalRecordsDoNotRaiseFalseDiscrepancies() {
+        String owner = token(uniqueUser("settlement-healthy"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            assertThat(before.recordsConsistent()).isTrue();
+            insert(from, to, "POSTED", 120);
+            insert(from, to, "SETTLEMENT_FAILED", 120);
+            UUID settled = insert(from, to, "SETTLED", 120);
+            jdbc.update("update transfers set settled_at = statement_timestamp() where id = ?", settled);
+            jdbc.update("""
+                    insert into settlements (id, transfer_id, external_ref, settled_at)
+                    select ?, id, 'fixture-matching', settled_at from transfers where id = ?
+                    """, UUID.randomUUID(), settled);
+
+            var healthy = audit.verify();
+            assertThat(healthy.recordsConsistent()).isTrue();
+            assertThat(healthy.posted()).isEqualTo(before.posted() + 1);
+            assertThat(healthy.settlementFailed()).isEqualTo(before.settlementFailed() + 1);
+            assertThat(healthy.settled()).isEqualTo(before.settled() + 1);
+            insert(from, to, "UNKNOWN", 120);
+            var unknown = audit.verify();
+            assertThat(unknown.unknownStatus()).isEqualTo(healthy.unknownStatus() + 1);
+            assertThat(unknown.missingRecords()).isZero();
+            assertThat(unknown.unexpectedRecords()).isZero();
+            assertThat(unknown.timestampMismatches()).isZero();
+            assertThat(unknown.recordsConsistent()).isFalse();
+        });
+    }
+
+    @Test
     void settlementSummaryReturnsOnlyAggregateDiagnosticsToAdministrators() {
         String path = "/api/admin/ledger/settlements";
         assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
