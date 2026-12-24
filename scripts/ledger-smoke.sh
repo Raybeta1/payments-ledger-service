@@ -153,6 +153,11 @@ if "$wait_settlement"; then
     printf 'Timed out waiting for settlement of transfer %s.\n' "$first" >&2
     exit 1
   fi
+  if ! request "$base/api/admin/ledger/settlements" -H "Authorization: Bearer $admin_token" \
+    | jq -e '.recordsConsistent == true and (.settled | numbers) > 0' >/dev/null; then
+    printf 'Settlement record audit failed. Inspect /api/admin/ledger/settlements locally.\n' >&2
+    exit 1
+  fi
   printf 'Transfer %s settled.\n' "$first"
 fi
 printf 'Ledger smoke passed for transfer %s: replay, balances, postings and audit verified.\n' "$first"
