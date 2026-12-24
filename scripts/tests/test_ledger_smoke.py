@@ -79,6 +79,9 @@ elif path == "/api/transfers/transfer":
     result = {"id": "transfer", "status": status}
 elif path == "/api/admin/ledger/verify":
     result = {"consistent": scenario != "bad-audit"}
+elif path == "/api/admin/ledger/settlements":
+    result = {"recordsConsistent": scenario != "bad-settlement-audit",
+              "settled": 0 if scenario == "empty-settlement-audit" else 1}
 else:
     raise AssertionError(path)
 print(json.dumps(result))
@@ -179,6 +182,16 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertIn("Transfer transfer settled", result.stdout)
         self.assertEqual(requests.count("/api/transfers"), 2)
         self.assertEqual(requests.count("/api/transfers/transfer"), 2)
+        self.assertEqual(requests[-1], "/api/admin/ledger/settlements")
+
+    def test_settlement_record_audit_disagrees_after_status_success(self):
+        for scenario in ("bad-settlement-audit", "empty-settlement-audit"):
+            with self.subTest(scenario=scenario):
+                result, requests = self.run_smoke(scenario, "--wait-settlement")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Settlement record audit failed", result.stderr)
+                self.assertEqual(requests.count("/api/transfers"), 2)
+                self.assertNotIn("Ledger smoke passed", result.stdout)
 
     def test_failed_settlement_stops_immediately(self):
         result, requests = self.run_smoke("settlement-failed", "--wait-settlement")
