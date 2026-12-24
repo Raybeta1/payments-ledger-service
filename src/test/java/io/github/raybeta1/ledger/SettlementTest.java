@@ -12,6 +12,7 @@ import io.github.raybeta1.ledger.transfer.TransferAppService;
 import io.github.raybeta1.ledger.transfer.TransferDtos.TransferRequest;
 import io.github.raybeta1.ledger.transfer.TransferKind;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import io.github.raybeta1.ledger.web.SettlementAuditController;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,6 +36,7 @@ class SettlementTest extends IntegrationTest {
     @Autowired OutboxRelay relay;
     @Autowired SettlementService settlement;
     @Autowired ObjectMapper mapper;
+    @Autowired SettlementAuditController audit;
 
     private UUID[] fundedPair(long amount) {
         String t = token(uniqueUser("settle"));
@@ -60,6 +62,9 @@ class SettlementTest extends IntegrationTest {
 
         await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
         assertThat(settlementCount(id)).isEqualTo(1);
+        var report = audit.verify();
+        assertThat(report.settled()).isPositive();
+        assertThat(report.recordsConsistent()).isTrue();
         assertThat(jdbc.queryForObject(
                 "select count(*) from outbox_events where aggregate_id = ? and published_at is not null", Long.class, id))
                 .isEqualTo(1);
@@ -124,6 +129,10 @@ class SettlementTest extends IntegrationTest {
         assertThat(settlementCount(id)).isZero();
         assertThat(balance(p[0])).isEqualTo(10_000 - ControllableSettlementGateway.TIMEOUT_AMOUNT);
         assertThat(balance(p[1])).isEqualTo(ControllableSettlementGateway.TIMEOUT_AMOUNT);
+        var report = audit.verify();
+        assertThat(report.settlementFailed()).isPositive();
+        // A genuine terminal failure is operationally bad but its stored records can agree.
+        assertThat(report.recordsConsistent()).isTrue();
     }
 
     @Test
