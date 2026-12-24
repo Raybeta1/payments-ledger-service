@@ -36,6 +36,42 @@ class SettlementAuditTest extends IntegrationTest {
         });
     }
 
+    @Test
+    void detectsMissingUnexpectedAndMismatchingSettlementRecordsWithoutChangingThem() {
+        String owner = token(uniqueUser("settlement-records"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID missing = insert(from, to, "SETTLED", 120);
+            jdbc.update("update transfers set settled_at = statement_timestamp() where id = ?", missing);
+
+            UUID unexpected = insert(from, to, "SETTLEMENT_FAILED", 120);
+            addSettlement(unexpected, 10);
+            UUID wrongTimestamp = insert(from, to, "SETTLED", 120);
+            jdbc.update("update transfers set settled_at = statement_timestamp() where id = ?", wrongTimestamp);
+            addSettlement(wrongTimestamp, 10);
+
+            UUID pendingWithTimestamp = insert(from, to, "POSTED", 120);
+            jdbc.update("update transfers set settled_at = statement_timestamp() where id = ?", pendingWithTimestamp);
+
+            var report = audit.verify();
+            assertThat(report.missingRecords()).isEqualTo(before.missingRecords() + 1);
+            assertThat(report.unexpectedRecords()).isEqualTo(before.unexpectedRecords() + 1);
+            assertThat(report.timestampMismatches()).isEqualTo(before.timestampMismatches() + 2);
+            assertThat(report.recordsConsistent()).isFalse();
+            assertThat(audit.verify().missingRecords()).isEqualTo(report.missingRecords());
+        });
+    }
+
+    private void addSettlement(UUID transfer, int ageSeconds) {
+        jdbc.update("""
+                insert into settlements (id, transfer_id, external_ref, settled_at)
+                values (?, ?, 'fixture', statement_timestamp() - (? * interval '1 second'))
+                """, UUID.randomUUID(), transfer, ageSeconds);
+    }
+
     private TransactionTemplate snapshot() {
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
