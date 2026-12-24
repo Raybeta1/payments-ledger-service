@@ -6,6 +6,8 @@ import io.github.raybeta1.ledger.web.SettlementAuditController;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -63,6 +65,21 @@ class SettlementAuditTest extends IntegrationTest {
             assertThat(report.recordsConsistent()).isFalse();
             assertThat(audit.verify().missingRecords()).isEqualTo(report.missingRecords());
         });
+    }
+
+    @Test
+    void settlementSummaryReturnsOnlyAggregateDiagnosticsToAdministrators() {
+        String path = "/api/admin/ledger/settlements";
+        assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(call(HttpMethod.GET, path, token(uniqueUser("audit-reader")), null, null).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var response = call(HttpMethod.GET, path, adminToken(), null, null);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().get("recordsConsistent")).isEqualTo(true);
+        assertThat(response.getBody().get("posted")).isInstanceOf(Number.class);
+        assertThat(response.getBody().get("settled")).isInstanceOf(Number.class);
+        assertThat(response.getBody().get("settlementFailed")).isInstanceOf(Number.class);
+        assertThat(response.getBody().size()).isEqualTo(9);
     }
 
     private void addSettlement(UUID transfer, int ageSeconds) {
