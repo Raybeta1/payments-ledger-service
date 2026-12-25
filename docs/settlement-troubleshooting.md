@@ -37,6 +37,25 @@ If dead-letter publication fails, the consumer treats recovery as failed.
 Check the health of the broker and the dead-letter topic before assuming
 there is a DLT record for the source event.
 
+## Verify the retained outbox envelopes
+
+`GET /api/admin/ledger/outbox` reports the database's retained
+`TransferPosted` envelopes (including deposit transfers) in one read-only
+snapshot, independent of process-local counters. Check `pending`, `published`,
+and `oldestPendingAgeSeconds` for publication lag. The record reconciliation
+counts transfers lacking an envelope (`missingTransfers`), transfers with
+multiple envelopes (`duplicateTransfers`, counted once per transfer), and
+envelope rows with no matching transfer (`orphanEvents`).
+`recordsConsistent` is true when all three discrepancy counts are zero,
+including while an envelope is awaiting publication.
+
+A repeated Kafka delivery of the same envelope is not a duplicate database
+row. A published row does not establish that a consumer has processed the
+event. This check assumes the current no-retention-deletion model, does not
+inspect payloads or broker contents, and never repairs or republishes rows.
+Investigate discrepancies before attempting any manual recovery. It is an
+on-demand administrative scan, not a high-frequency health probe.
+
 ## Check durable settlement records
 
 Use the administrator-only `GET /api/admin/ledger/settlements` endpoint for

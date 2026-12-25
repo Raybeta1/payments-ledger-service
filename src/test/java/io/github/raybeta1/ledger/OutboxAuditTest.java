@@ -1,0 +1,131 @@
+package io.github.raybeta1.ledger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.raybeta1.ledger.web.OutboxAuditController;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class OutboxAuditTest extends IntegrationTest {
+    @Autowired OutboxAuditController audit;
+    @Autowired PlatformTransactionManager transactions;
+
+    @Test
+    void reportsOnlyTransferPostedBacklogAndIgnoresPublishedAge() {
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            insert(UUID.randomUUID(), "Transfer", "TransferPosted", 3600, false);
+            insert(UUID.randomUUID(), "Transfer", "TransferPosted", 86400, true);
+            insert(UUID.randomUUID(), "Other", "TransferPosted", 172800, false);
+            insert(UUID.randomUUID(), "Transfer", "Other", 172800, false);
+            var after = audit.verify();
+            assertThat(after.pending()).isEqualTo(before.pending() + 1);
+            assertThat(after.published()).isEqualTo(before.published() + 1);
+            assertThat(after.oldestPendingAgeSeconds()).isBetween(3599.0, 3660.0);
+        });
+    }
+
+    @Test
+    void detectsMissingDuplicateAndOrphanEnvelopesWithoutRepairingData() {
+        String owner = token(uniqueUser("outbox-reconcile"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID missing = transferFixture(from, to, "TRANSFER");
+            insert(missing, "Transfer", "Other", 30, false);
+            UUID duplicate = transferFixture(from, to, "DEPOSIT");
+            insert(duplicate, "Transfer", "TransferPosted", 30, false);
+            insert(duplicate, "Transfer", "TransferPosted", 30, true);
+            insert(UUID.randomUUID(), "Transfer", "TransferPosted", 30, false);
+            var report = audit.verify();
+            assertThat(report.missingTransfers()).isEqualTo(before.missingTransfers() + 1);
+            assertThat(report.duplicateTransfers()).isEqualTo(before.duplicateTransfers() + 1);
+            assertThat(report.orphanEvents()).isEqualTo(before.orphanEvents() + 1);
+            assertThat(report.recordsConsistent()).isFalse();
+            assertThat(audit.verify().missingTransfers()).isEqualTo(report.missingTransfers());
+            assertThat(audit.verify().duplicateTransfers()).isEqualTo(report.duplicateTransfers());
+            assertThat(audit.verify().orphanEvents()).isEqualTo(report.orphanEvents());
+        });
+    }
+
+    @Test
+    void aPendingEnvelopeAndPublishedDepositAreBothConsistent() {
+        String owner = token(uniqueUser("outbox-healthy"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            assertThat(before.recordsConsistent()).isTrue();
+            insert(transferFixture(from, to, "TRANSFER"), "Transfer", "TransferPosted", 30, false);
+            insert(transferFixture(from, to, "DEPOSIT"), "Transfer", "TransferPosted", 30, true);
+            var report = audit.verify();
+            assertThat(report.recordsConsistent()).isTrue();
+            assertThat(report.pending()).isEqualTo(before.pending() + 1);
+            assertThat(report.published()).isEqualTo(before.published() + 1);
+        });
+    }
+
+    @Test
+    void aggregateOutboxReportIsAdministratorOnlyAndDoesNotExposePayloads() {
+        String path = "/api/admin/ledger/outbox";
+        assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(call(HttpMethod.GET, path, token(uniqueUser("outbox-reader")), null, null).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var response = call(HttpMethod.GET, path, adminToken(), null, null);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().keySet()).containsExactlyInAnyOrder(
+                "pending", "published", "oldestPendingAgeSeconds", "missingTransfers", "duplicateTransfers",
+                "orphanEvents", "recordsConsistent");
+        assertThat(response.getBody().get("recordsConsistent")).isEqualTo(true);
+    }
+
+    @Test
+    void committedDepositAndRetriedTransferEachHaveExactlyOneEnvelope() {
+        String owner = token(uniqueUser("outbox-replay"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        var before = audit.verify();
+        deposit(from, 300);
+        String key = UUID.randomUUID().toString();
+        var first = transfer(owner, key, from, to, 100);
+        var retry = transfer(owner, key, from, to, 100);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(retry.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(retry.getBody().get("id")).isEqualTo(first.getBody().get("id"));
+        var after = audit.verify();
+        assertThat(after.pending() + after.published()).isEqualTo(before.pending() + before.published() + 2);
+        assertThat(after.recordsConsistent()).isTrue();
+    }
+
+    private UUID transferFixture(UUID from, UUID to, String kind) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into transfers
+                    (id, kind, from_account_id, to_account_id, amount, currency, status, created_at)
+                values (?, ?, ?, ?, 1, 'USD', 'POSTED', statement_timestamp())
+                """, id, kind, from, to);
+        return id;
+    }
+
+    private TransactionTemplate snapshot() {
+        var tx = new TransactionTemplate(transactions);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return tx;
+    }
+
+    private void insert(UUID aggregateId, String aggregate, String event, int ageSeconds, boolean published) {
+        jdbc.update("""
+                insert into outbox_events
+                    (id, aggregate_type, aggregate_id, event_type, payload, created_at, published_at)
+                values (?, ?, ?, ?, '{}', statement_timestamp() - (? * interval '1 second'),
+                        case when ? then statement_timestamp() else null end)
+                """, UUID.randomUUID(), aggregate, aggregateId, event, ageSeconds, published);
+    }
+}

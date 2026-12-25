@@ -79,6 +79,10 @@ elif path == "/api/transfers/transfer":
     result = {"id": "transfer", "status": status}
 elif path == "/api/admin/ledger/verify":
     result = {"consistent": scenario != "bad-audit"}
+elif path == "/api/admin/ledger/outbox":
+    result = {"recordsConsistent": scenario != "bad-outbox-audit",
+              "pending": 1 if scenario != "empty-outbox-audit" else 0,
+              "published": 1 if scenario != "empty-outbox-audit" else 0}
 elif path == "/api/admin/ledger/settlements":
     result = {"recordsConsistent": scenario != "bad-settlement-audit",
               "settled": 0 if scenario == "empty-settlement-audit" else 1}
@@ -175,6 +179,15 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertIn("DEBIT posting check failed for account from", result.stderr)
         self.assertIn("/api/accounts/from/entries", requests)
         self.assertNotIn("/api/admin/ledger/verify", requests)
+
+    def test_outbox_audit_prevents_false_success_before_waiting_for_settlement(self):
+        for scenario in ("bad-outbox-audit", "empty-outbox-audit"):
+            with self.subTest(scenario=scenario):
+                result, requests = self.run_smoke(scenario, "--wait-settlement")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Outbox record audit failed", result.stderr)
+                self.assertNotIn("/api/transfers/transfer", requests)
+                self.assertNotIn("Ledger smoke passed", result.stdout)
 
     def test_settlement_wait_polls_the_original_transfer(self):
         result, requests = self.run_smoke("healthy", "--wait-settlement")
