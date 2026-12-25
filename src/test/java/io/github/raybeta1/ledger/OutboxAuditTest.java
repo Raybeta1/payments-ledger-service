@@ -6,6 +6,8 @@ import io.github.raybeta1.ledger.web.OutboxAuditController;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -69,6 +71,20 @@ class OutboxAuditTest extends IntegrationTest {
             assertThat(report.pending()).isEqualTo(before.pending() + 1);
             assertThat(report.published()).isEqualTo(before.published() + 1);
         });
+    }
+
+    @Test
+    void aggregateOutboxReportIsAdministratorOnlyAndDoesNotExposePayloads() {
+        String path = "/api/admin/ledger/outbox";
+        assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(call(HttpMethod.GET, path, token(uniqueUser("outbox-reader")), null, null).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var response = call(HttpMethod.GET, path, adminToken(), null, null);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().keySet()).containsExactlyInAnyOrder(
+                "pending", "published", "oldestPendingAgeSeconds", "missingTransfers", "duplicateTransfers",
+                "orphanEvents", "recordsConsistent");
+        assertThat(response.getBody().get("recordsConsistent")).isEqualTo(true);
     }
 
     private UUID transferFixture(UUID from, UUID to, String kind) {
