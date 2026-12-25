@@ -197,6 +197,33 @@ class OutboxRelayTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void synchronousSendFailureAfterAnEarlierSendLeavesTheEntireBatchPending() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        var first = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        var second = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        when(repository.claimBatch(10)).thenReturn(List.of(first, second));
+        when(kafka.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.completedFuture(null))
+                .thenThrow(new IllegalStateException("producer unavailable"));
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        try (var meters = new SimpleMeterRegistry()) {
+            var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
+            assertThatThrownBy(relay::relayBatch).hasMessage("producer unavailable");
+            assertThat(first.getPublishedAt()).isNull();
+            assertThat(second.getPublishedAt()).isNull();
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void pollingAnEmptyOutboxMakesNoKafkaCallsAndDoesNotCountPublishes() {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
