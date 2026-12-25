@@ -111,6 +111,21 @@ class OutboxRelayTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void shortBatchEndsThePollAfterDrainingAvailableRows() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        try (var meters = new SimpleMeterRegistry()) {
+            var relay = spy(new OutboxRelay(repository, kafka, mock(TransactionTemplate.class), settings, meters));
+            doReturn(10, 3).when(relay).relayBatch();
+            relay.poll();
+            verify(relay, times(2)).relayBatch();
+            assertThat(meters.get("ledger.outbox.poll.failures").counter().count()).isZero();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void failedScheduledPollEmitsFailureMetricWithoutCountingPublishedEvents() {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
