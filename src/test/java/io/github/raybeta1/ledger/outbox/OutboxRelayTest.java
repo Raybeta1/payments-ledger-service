@@ -224,6 +224,32 @@ class OutboxRelayTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void commitFailureAfterAcknowledgementDoesNotIncrementThePublishedCounter() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                callback.doInTransaction(new SimpleTransactionStatus());
+                throw new IllegalStateException("database commit failed");
+            }
+        };
+        var event = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        when(repository.claimBatch(10)).thenReturn(List.of(event));
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        try (var meters = new SimpleMeterRegistry()) {
+            var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
+            assertThatThrownBy(relay::relayBatch).hasMessage("database commit failed");
+            verify(kafka).send(any(ProducerRecord.class));
+            // A managed entity may have been changed inside the failed transaction;
+            // this mock checks the metric boundary, not persisted rollback behavior.
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void pollingAnEmptyOutboxMakesNoKafkaCallsAndDoesNotCountPublishes() {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
