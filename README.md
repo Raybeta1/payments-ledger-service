@@ -26,6 +26,7 @@ A double-entry payments ledger built with Java 21, Spring Boot 3, Spring Securit
 | POST | `/api/transfers` | `Idempotency-Key` required; amounts in minor units |
 | GET | `/api/transfers/{id}` | |
 | GET | `/api/admin/ledger/settlements` | ADMIN, stored settlement state, backlog age and record reconciliation |
+| GET | `/api/admin/ledger/outbox` | ADMIN, retained transfer envelopes, backlog age and record reconciliation |
 | GET | `/api/admin/ledger/verify` | checks the invariants (balances sum to 0, debits = credits, every balance equals the sum of its entries) |
 | POST | `/auth/token` | development only (`DEV_TOKEN_ENDPOINT=true`) |
 
