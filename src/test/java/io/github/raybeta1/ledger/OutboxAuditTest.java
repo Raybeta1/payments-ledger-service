@@ -87,6 +87,23 @@ class OutboxAuditTest extends IntegrationTest {
         assertThat(response.getBody().get("recordsConsistent")).isEqualTo(true);
     }
 
+    @Test
+    void committedDepositAndRetriedTransferEachHaveExactlyOneEnvelope() {
+        String owner = token(uniqueUser("outbox-replay"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        var before = audit.verify();
+        deposit(from, 300);
+        String key = UUID.randomUUID().toString();
+        var first = transfer(owner, key, from, to, 100);
+        var retry = transfer(owner, key, from, to, 100);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(retry.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(retry.getBody().get("id")).isEqualTo(first.getBody().get("id"));
+        var after = audit.verify();
+        assertThat(after.pending() + after.published()).isEqualTo(before.pending() + before.published() + 2);
+        assertThat(after.recordsConsistent()).isTrue();
+    }
+
     private UUID transferFixture(UUID from, UUID to, String kind) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
