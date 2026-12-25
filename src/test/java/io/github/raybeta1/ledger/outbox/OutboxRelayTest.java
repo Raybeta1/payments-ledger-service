@@ -115,12 +115,15 @@ class OutboxRelayTest {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
         var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
-        try (var meters = new SimpleMeterRegistry()) {
+        var meters = new SimpleMeterRegistry();
+        try {
             var relay = spy(new OutboxRelay(repository, kafka, mock(TransactionTemplate.class), settings, meters));
             doReturn(10, 3).when(relay).relayBatch();
             relay.poll();
             verify(relay, times(2)).relayBatch();
             assertThat(meters.get("ledger.outbox.poll.failures").counter().count()).isZero();
+        } finally {
+            meters.close();
         }
     }
 
@@ -228,12 +231,15 @@ class OutboxRelayTest {
                 .thenReturn(CompletableFuture.completedFuture(null))
                 .thenThrow(new IllegalStateException("producer unavailable"));
         var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
-        try (var meters = new SimpleMeterRegistry()) {
+        var meters = new SimpleMeterRegistry();
+        try {
             var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
             assertThatThrownBy(relay::relayBatch).hasMessage("producer unavailable");
             assertThat(first.getPublishedAt()).isNull();
             assertThat(second.getPublishedAt()).isNull();
             assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            meters.close();
         }
     }
 
@@ -253,13 +259,16 @@ class OutboxRelayTest {
         when(repository.claimBatch(10)).thenReturn(List.of(event));
         when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
         var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
-        try (var meters = new SimpleMeterRegistry()) {
+        var meters = new SimpleMeterRegistry();
+        try {
             var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
             assertThatThrownBy(relay::relayBatch).hasMessage("database commit failed");
             verify(kafka).send(any(ProducerRecord.class));
             // A managed entity may have been changed inside the failed transaction;
             // this mock checks the metric boundary, not persisted rollback behavior.
             assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            meters.close();
         }
     }
 
