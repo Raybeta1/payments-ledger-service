@@ -54,6 +54,23 @@ class OutboxAuditTest extends IntegrationTest {
         });
     }
 
+    @Test
+    void aPendingEnvelopeAndPublishedDepositAreBothConsistent() {
+        String owner = token(uniqueUser("outbox-healthy"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            assertThat(before.recordsConsistent()).isTrue();
+            insert(transferFixture(from, to, "TRANSFER"), "Transfer", "TransferPosted", 30, false);
+            insert(transferFixture(from, to, "DEPOSIT"), "Transfer", "TransferPosted", 30, true);
+            var report = audit.verify();
+            assertThat(report.recordsConsistent()).isTrue();
+            assertThat(report.pending()).isEqualTo(before.pending() + 1);
+            assertThat(report.published()).isEqualTo(before.published() + 1);
+        });
+    }
+
     private UUID transferFixture(UUID from, UUID to, String kind) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
