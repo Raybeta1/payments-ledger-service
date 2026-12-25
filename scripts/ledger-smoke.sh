@@ -128,6 +128,13 @@ if ! request "$base/api/admin/ledger/verify" -H "Authorization: Bearer $admin_to
   printf 'Ledger audit failed. Inspect /api/admin/ledger/verify locally.\n' >&2
   exit 1
 fi
+if ! request "$base/api/admin/ledger/outbox" -H "Authorization: Bearer $admin_token" \
+  | jq -e '.recordsConsistent == true and
+        (.pending | numbers) >= 0 and (.published | numbers) >= 0
+        and (.pending + .published) >= 2' >/dev/null; then
+  printf 'Outbox record audit failed. Inspect /api/admin/ledger/outbox locally.\n' >&2
+  exit 1
+fi
 if "$wait_settlement"; then
   status=POSTED
   for ((attempt = 1; attempt <= 30; attempt++)); do
