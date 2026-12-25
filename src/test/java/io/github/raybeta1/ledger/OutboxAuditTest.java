@@ -30,6 +30,40 @@ class OutboxAuditTest extends IntegrationTest {
         });
     }
 
+    @Test
+    void detectsMissingDuplicateAndOrphanEnvelopesWithoutRepairingData() {
+        String owner = token(uniqueUser("outbox-reconcile"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID missing = transferFixture(from, to, "TRANSFER");
+            insert(missing, "Transfer", "Other", 30, false);
+            UUID duplicate = transferFixture(from, to, "DEPOSIT");
+            insert(duplicate, "Transfer", "TransferPosted", 30, false);
+            insert(duplicate, "Transfer", "TransferPosted", 30, true);
+            insert(UUID.randomUUID(), "Transfer", "TransferPosted", 30, false);
+            var report = audit.verify();
+            assertThat(report.missingTransfers()).isEqualTo(before.missingTransfers() + 1);
+            assertThat(report.duplicateTransfers()).isEqualTo(before.duplicateTransfers() + 1);
+            assertThat(report.orphanEvents()).isEqualTo(before.orphanEvents() + 1);
+            assertThat(report.recordsConsistent()).isFalse();
+            assertThat(audit.verify().missingTransfers()).isEqualTo(report.missingTransfers());
+            assertThat(audit.verify().duplicateTransfers()).isEqualTo(report.duplicateTransfers());
+            assertThat(audit.verify().orphanEvents()).isEqualTo(report.orphanEvents());
+        });
+    }
+
+    private UUID transferFixture(UUID from, UUID to, String kind) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into transfers
+                    (id, kind, from_account_id, to_account_id, amount, currency, status, created_at)
+                values (?, ?, ?, ?, 1, 'USD', 'POSTED', statement_timestamp())
+                """, id, kind, from, to);
+        return id;
+    }
+
     private TransactionTemplate snapshot() {
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
