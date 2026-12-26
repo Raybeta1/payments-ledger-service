@@ -4,14 +4,14 @@ A double-entry payments ledger built with Java 21, Spring Boot 3, Spring Securit
 
 ## Design
 
-- **Double-entry ledger**: each transfer writes one DEBIT and one equal CREDIT in the same PostgreSQL transaction as the balance updates. The service locks both account rows (`SELECT … FOR UPDATE`) in ascending account-ID order, which prevents lost updates, and opposing transfers (A→B and B→A) queue instead of deadlocking. Customer balances can't go negative (a CHECK constraint backs this up). System funding accounts offset deposits, so the sum of all balances is always 0.
+- **Double-entry ledger**: each transfer writes one DEBIT and one equal CREDIT in the same PostgreSQL transaction as the balance updates. The service locks both account rows (`SELECT … FOR UPDATE`) in ascending account-ID order, which prevents lost updates, and opposing transfers (A→B and B→A) queue instead of deadlocking. Customer balances can't go negative (a CHECK constraint backs this up). System funding accounts offset deposits, so the sum of all balances is always 0. Ordinary transfers use customer accounts on both sides; only administrator deposits can debit the funding account.
 - **Idempotency keys**: the `Idempotency-Key` header is claimed with `INSERT … ON CONFLICT DO NOTHING` on a unique (principal, key) key, and the response is stored in the same transaction.
   - A retry gets the stored response back, with the header `Idempotent-Replayed: true`.
   - Reusing a key with a different request body returns 422.
   - If several requests arrive with the same key at once, the transfer runs exactly once.
 - **Transactional outbox**: events are written to `outbox_events` in the ledger transaction. A relay claims them with `FOR UPDATE SKIP LOCKED`, publishes to Kafka (`acks=all`, idempotent producer) and only then marks them published. A crash between commit and publish can't lose an event; at worst the event is published again.
 - **Settlement**: a Kafka consumer settles each transfer idempotently. A `processed_events` row is written in the same transaction as the settlement, so redelivered events are skipped.
-  - Transient failures are retried with exponential backoff; permanent failures and malformed events go to `ledger.transfers.posted.DLT`, and the transfer is marked `SETTLEMENT_FAILED`.
+  - Transient failures are retried with exponential backoff; permanent failures and malformed events go to `ledger.transfers.posted.DLT`. Only an envelope matching the persisted posting can mark a transfer `SETTLEMENT_FAILED`.
   - Offsets are committed per record, so a consumer that stops mid-stream resumes without losing events.
 - **Security and rate limiting**: stateless JWT (HS256). Roles come from the `roles` claim: `USER` can use their own accounts; `ADMIN` can also make deposits and run ledger audits. Each principal gets a Redis token-bucket rate limit, implemented as an atomic Lua script that uses Redis server time. Over the limit, the API returns 429 with `Retry-After`.
 - **Observability**: Actuator and Prometheus metrics (transfers posted, outbox pending/published, settlements, duplicates, rate-limit rejections).
