@@ -33,5 +33,6 @@ else
 end
 
 redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', now)
-redis.call('PEXPIRE', KEYS[1], math.ceil(capacity * 1000 / rate) + 1000)
+local ttl = math.ceil(capacity * 1000 / rate) + 1000
+redis.call('PEXPIRE', KEYS[1], string.format('%.0f', ttl))
 return {allowed, retry_after, math.floor(tokens)}

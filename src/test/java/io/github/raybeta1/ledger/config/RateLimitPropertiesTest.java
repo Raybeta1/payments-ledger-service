@@ -17,6 +17,13 @@ class RateLimitPropertiesTest {
     }
 
     @Test
+    void rejectsARefillDurationThatRedisCannotRepresentExactly() {
+        assertThatThrownBy(() -> new LedgerProperties.RateLimit(true, 20, Double.MIN_VALUE, true))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("refill delay");
+        assertThatCode(() -> new LedgerProperties.RateLimit(true, 20, 0.001, true)).doesNotThrowAnyException();
+    }
+
+    @Test
     void rejectsAnEmptyEnabledBucketButIgnoresDisabledBucketSettings() {
         assertThatThrownBy(() -> new LedgerProperties.RateLimit(true, 0, 2, true))
                 .isInstanceOf(IllegalArgumentException.class);
