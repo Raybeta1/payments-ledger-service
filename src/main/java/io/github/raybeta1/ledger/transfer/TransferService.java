@@ -2,6 +2,8 @@ package io.github.raybeta1.ledger.transfer;
 
 import io.github.raybeta1.ledger.account.Account;
 import io.github.raybeta1.ledger.account.AccountRepository;
+import io.github.raybeta1.ledger.account.AccountType;
+import io.github.raybeta1.ledger.account.AccountService;
 import io.github.raybeta1.ledger.account.LedgerEntry;
 import io.github.raybeta1.ledger.account.LedgerEntry.Direction;
 import io.github.raybeta1.ledger.account.LedgerEntryRepository;
@@ -59,6 +61,13 @@ public class TransferService {
         Account b = lock(second);
         Account from = a.getId().equals(fromId) ? a : b;
         Account to = from == a ? b : a;
+
+        if (to.getType() != AccountType.USER
+                || (kind == TransferKind.TRANSFER && from.getType() != AccountType.USER)
+                || (kind == TransferKind.DEPOSIT && (from.getType() != AccountType.SYSTEM
+                        || !AccountService.FUNDING_OWNER.equals(from.getOwner())))) {
+            throw new BadRequestException("invalid account types for " + kind);
+        }
 
         if (!from.getCurrency().equals(currency) || !to.getCurrency().equals(currency)) {
             throw new BadRequestException("currency mismatch: transfer is " + currency + ", accounts are "
