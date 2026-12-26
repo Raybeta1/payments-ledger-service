@@ -87,6 +87,9 @@ public class AccountService {
     @Transactional
     public IdempotentResult<TransferResponse> deposit(Caller caller, UUID accountId, String idempotencyKey,
                                                       DepositRequest req) {
+        if (!caller.admin()) {
+            throw new AccessDeniedException("only admins can deposit funds");
+        }
         record DepositKey(UUID accountId, long amount) {}
         return idempotency.execute(caller.name(), idempotencyKey, new DepositKey(accountId, req.amount()), 201,
                 TransferResponse.class, () -> {

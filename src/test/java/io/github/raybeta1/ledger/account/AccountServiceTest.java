@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.raybeta1.ledger.account.AccountDtos.CreateAccountRequest;
+import io.github.raybeta1.ledger.account.AccountDtos.DepositRequest;
 import io.github.raybeta1.ledger.idempotency.IdempotencyService;
 import io.github.raybeta1.ledger.security.Caller;
 import io.github.raybeta1.ledger.transfer.TransferService;
@@ -29,8 +30,9 @@ class AccountServiceTest {
     private final AccountRepository accounts = mock(AccountRepository.class);
     private final LedgerEntryRepository entries = mock(LedgerEntryRepository.class);
     private final EntityManager em = mock(EntityManager.class);
+    private final IdempotencyService idempotency = mock(IdempotencyService.class);
     private final AccountService service = new AccountService(accounts, entries, mock(TransferService.class),
-            mock(IdempotencyService.class), mock(JdbcTemplate.class), em);
+            idempotency, mock(JdbcTemplate.class), em);
     private final Caller alice = new Caller("alice", false);
 
     @Test
@@ -50,6 +52,13 @@ class AccountServiceTest {
         assertThatThrownBy(() -> service.create(alice, new CreateAccountRequest("USD", "bob")))
                 .isInstanceOf(AccessDeniedException.class);
         verifyNoInteractions(em);
+    }
+
+    @Test
+    void serviceRejectsNonAdminDepositsBeforeClaimingAnIdempotencyKey() {
+        assertThatThrownBy(() -> service.deposit(alice, UUID.randomUUID(), "key", new DepositRequest(5)))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(idempotency, accounts, em);
     }
 
     @Test
