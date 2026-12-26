@@ -58,6 +58,12 @@ public class SettlementListener {
         if (event == null || event.eventId() == null || event.transferId() == null) {
             throw new PermanentSettlementException("missing event or transfer identifier at offset " + record.offset());
         }
+        if (event.kind() == null || event.fromAccountId() == null || event.toAccountId() == null
+                || event.fromAccountId().equals(event.toAccountId()) || event.amount() <= 0
+                || event.currency() == null || !event.currency().matches("[A-Z]{3}")
+                || event.occurredAt() == null) {
+            throw new PermanentSettlementException("invalid posting details at offset " + record.offset());
+        }
         return event;
     }
 }
