@@ -1,0 +1,74 @@
+package io.github.raybeta1.ledger.settlement;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import io.github.raybeta1.ledger.transfer.Transfer;
+import io.github.raybeta1.ledger.transfer.TransferKind;
+import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import io.github.raybeta1.ledger.transfer.TransferRepository;
+import io.github.raybeta1.ledger.transfer.TransferStatus;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+class SettlementServiceTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final TransferRepository transfers = mock(TransferRepository.class);
+    private final SettlementRepository records = mock(SettlementRepository.class);
+    private final SettlementGateway gateway = mock(SettlementGateway.class);
+    private final Transfer transfer = new Transfer(UUID.randomUUID(), TransferKind.TRANSFER,
+            UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+
+    @Test
+    void corruptedPostingFieldsCannotReachTheExternalGateway() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            var events = List.of(
+                    event(TransferKind.DEPOSIT, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "USD"),
+                    event(TransferKind.TRANSFER, UUID.randomUUID(), transfer.getToAccountId(), 250, "USD"),
+                    event(TransferKind.TRANSFER, transfer.getFromAccountId(), UUID.randomUUID(), 250, "USD"),
+                    event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 251, "USD"),
+                    event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "EUR"));
+            for (var event : events) {
+                when(jdbc.update(anyString(), eq(SettlementService.CONSUMER), eq(event.eventId()))).thenReturn(1);
+                assertThatThrownBy(() -> service.settle(event)).isInstanceOf(PermanentSettlementException.class)
+                        .hasMessageContaining("does not match");
+            }
+            verifyNoInteractions(records, gateway);
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    void mismatchedDeadLetterCannotMarkAnOtherwiseHealthyTransferFailed() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            var corrupt = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 1, "USD");
+            assertThatThrownBy(() -> service.markFailed(corrupt)).isInstanceOf(PermanentSettlementException.class);
+            assertThat(transfer.getStatus()).isEqualTo(TransferStatus.POSTED);
+            verifyNoInteractions(records, gateway, jdbc);
+        } finally {
+            meters.close();
+        }
+    }
+
+    private TransferPostedEvent event(TransferKind kind, UUID from, UUID to, long amount, String currency) {
+        return new TransferPostedEvent(UUID.randomUUID(), transfer.getId(), kind, from, to, amount, currency,
+                Instant.EPOCH);
+    }
+}

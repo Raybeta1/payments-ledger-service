@@ -31,6 +31,19 @@ class AccountTest {
     }
 
     @Test
+    void nonPositiveAmountsCannotBypassTheAccountInvariants() {
+        for (AccountType type : AccountType.values()) {
+            Account a = new Account(UUID.randomUUID(), "owner", "USD", type);
+            a.credit(10);
+            for (long amount : new long[] {0, -1, Long.MIN_VALUE}) {
+                assertThatThrownBy(() -> a.debit(amount)).isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> a.credit(amount)).isInstanceOf(IllegalArgumentException.class);
+            }
+            assertThat(a.getBalance()).isEqualTo(10);
+        }
+    }
+
+    @Test
     void balanceNeverWrapsAtLongBoundaries() {
         Account user = new Account(UUID.randomUUID(), "owner", "USD", AccountType.USER);
         user.credit(Long.MAX_VALUE);

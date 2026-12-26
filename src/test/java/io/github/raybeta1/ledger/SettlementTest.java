@@ -1,12 +1,14 @@
 package io.github.raybeta1.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.raybeta1.ledger.outbox.OutboxRelay;
 import io.github.raybeta1.ledger.security.Caller;
 import io.github.raybeta1.ledger.settlement.SettlementListener;
+import io.github.raybeta1.ledger.settlement.PermanentSettlementException;
 import io.github.raybeta1.ledger.settlement.SettlementService;
 import io.github.raybeta1.ledger.transfer.TransferAppService;
 import io.github.raybeta1.ledger.transfer.TransferDtos.TransferRequest;
@@ -108,6 +110,28 @@ class SettlementTest extends IntegrationTest {
         assertThat(gateway.attempts.get(id).get()).isEqualTo(1);
         assertThat(jdbc.queryForObject("select count(*) from processed_events where event_id = ?",
                 Long.class, duplicateId)).isEqualTo(1);
+    }
+
+    @Test
+    void rejectedMismatchDoesNotCommitADeduplicationClaim() {
+        UUID[] p = fundedPair(1_000);
+        UUID id = post(p[0], p[1], 70);
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
+
+        UUID eventId = UUID.randomUUID();
+        var mismatch = new TransferPostedEvent(eventId, id, TransferKind.TRANSFER,
+                p[0], p[1], 71, "USD", Instant.now());
+        assertThatThrownBy(() -> settlement.settle(mismatch)).isInstanceOf(PermanentSettlementException.class);
+        assertThat(jdbc.queryForObject("select count(*) from processed_events where event_id = ?",
+                Long.class, eventId)).isZero();
+
+        var corrected = new TransferPostedEvent(eventId, id, TransferKind.TRANSFER,
+                p[0], p[1], 70, "USD", Instant.now());
+        assertThat(settlement.settle(corrected)).isFalse();
+        assertThat(jdbc.queryForObject("select count(*) from processed_events where event_id = ?",
+                Long.class, eventId)).isEqualTo(1);
+        assertThat(gateway.attempts.get(id).get()).isEqualTo(1);
+        assertThat(settlementCount(id)).isEqualTo(1);
     }
 
     @Test

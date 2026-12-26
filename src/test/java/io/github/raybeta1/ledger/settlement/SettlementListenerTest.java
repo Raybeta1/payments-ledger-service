@@ -36,6 +36,17 @@ class SettlementListenerTest {
     }
 
     @Test
+    void identifierOnlyEnvelopeCannotBeDispatchedToEitherConsumer() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), null,
+                null, null, 0, null, null);
+        String payload = mapper.writeValueAsString(event);
+        assertThatThrownBy(() -> listener.onTransferPosted(record("posted", payload)))
+                .isInstanceOf(PermanentSettlementException.class).hasMessageContaining("invalid posting details");
+        assertThatCode(() -> listener.onDeadLetter(record("posted.DLT", payload))).doesNotThrowAnyException();
+        verifyNoInteractions(settlement);
+    }
+
+    @Test
     void validEventsAreDispatchedWithTheirOriginalIdentifiers() throws Exception {
         var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
                 UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
@@ -45,7 +56,7 @@ class SettlementListenerTest {
         listener.onDeadLetter(record("posted.DLT", payload));
 
         verify(settlement).settle(argThat(received -> received.equals(event)));
-        verify(settlement).markFailed(event.transferId());
+        verify(settlement).markFailed(event);
     }
 
     private ConsumerRecord<String, String> record(String topic, String payload) {

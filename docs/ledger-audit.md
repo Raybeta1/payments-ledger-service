@@ -9,7 +9,7 @@ the report to a newer point in time.
 | `totalBalance` | Zero: the system funding accounts offset customer balances. |
 | `totalDebits` / `totalCredits` | Equal. These are cumulative posting totals, not current balances. |
 | `accountsOutOfBalance` | Zero: each stored balance reconciles to the signed sum of its entries. |
-| `unbalancedTransfers` | Zero: each transfer has the exact debit and credit accounts and amount, with no extra entry, and the transfer currency matches both accounts. |
+| `unbalancedTransfers` | Zero: each transfer has the exact debit and credit accounts and amount, with no extra entry, the transfer currency matches both accounts, and the posting kind uses the correct account types. |
 | `byCurrency` | One row per account currency, ordered by currency code. Within each row, balance is zero and debits equal credits. |
 | `consistent` | True only when all the checks above hold. |
 

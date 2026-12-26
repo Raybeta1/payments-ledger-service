@@ -1,5 +1,6 @@
 package io.github.raybeta1.ledger.security;
 
+import io.github.raybeta1.ledger.account.Account;
 import org.springframework.security.core.Authentication;
 
 /** The authenticated principal making a request. */
@@ -11,6 +12,6 @@ public record Caller(String name, boolean admin) {
     }
 
     public boolean canAccess(String owner) {
-        return admin || name.equals(owner);
+        return admin || (!Account.FUNDING_OWNER.equals(owner) && name.equals(owner));
     }
 }

@@ -77,6 +77,9 @@ public class LedgerAuditController {
                 join accounts src on src.id = t.from_account_id
                 join accounts dst on dst.id = t.to_account_id
                 where t.currency <> src.currency or t.currency <> dst.currency
+                   or dst.type <> 'USER'
+                   or (t.kind = 'TRANSFER' and src.type <> 'USER')
+                   or (t.kind = 'DEPOSIT' and (src.type <> 'SYSTEM' or src.owner <> 'SYSTEM:FUNDING'))
                    or exists (
                     select 1
                     from ledger_entries e

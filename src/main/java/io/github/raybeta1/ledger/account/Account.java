@@ -13,6 +13,8 @@ import java.util.UUID;
 @Table(name = "accounts")
 public class Account {
 
+    public static final String FUNDING_OWNER = "SYSTEM:FUNDING";
+
     @Id
     private UUID id;
 
@@ -44,6 +46,7 @@ public class Account {
     }
 
     public void debit(long amount) {
+        requirePositive(amount);
         if (type == AccountType.USER && balance < amount) {
             throw new InsufficientFundsException(id, balance, amount);
         }
@@ -55,10 +58,17 @@ public class Account {
     }
 
     public void credit(long amount) {
+        requirePositive(amount);
         try {
             balance = Math.addExact(balance, amount);
         } catch (ArithmeticException e) {
             throw new BalanceLimitExceededException();
+        }
+    }
+
+    private static void requirePositive(long amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("posting amount must be positive");
         }
     }
 

@@ -59,6 +59,7 @@ public class SettlementService {
         }
         Transfer t = transfers.findByIdForUpdate(event.transferId())
                 .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
+        requireMatchingPosting(t, event);
         if (t.getStatus() != TransferStatus.POSTED || settlements.findByTransferId(t.getId()).isPresent()) {
             // A different event ID can still refer to a transfer that is already terminal.
             duplicates.increment();
@@ -72,13 +73,27 @@ public class SettlementService {
         return true;
     }
 
+    /**
+     * A valid envelope must describe the actual persisted posting. The event
+     * timestamp is not compared: database timestamp precision can differ.
+     */
+    private static void requireMatchingPosting(Transfer t, TransferPostedEvent e) {
+        if (t.getKind() != e.kind() || t.getAmount() != e.amount()
+                || !t.getFromAccountId().equals(e.fromAccountId())
+                || !t.getToAccountId().equals(e.toAccountId())
+                || !t.getCurrency().equals(e.currency())) {
+            throw new PermanentSettlementException("event does not match persisted transfer " + t.getId());
+        }
+    }
+
     /** Called for events that landed in the dead-letter topic. */
     @Transactional
-    public void markFailed(UUID transferId) {
-        transfers.findByIdForUpdate(transferId).ifPresent(t -> {
+    public void markFailed(TransferPostedEvent event) {
+        transfers.findByIdForUpdate(event.transferId()).ifPresent(t -> {
+            requireMatchingPosting(t, event);
             if (t.markSettlementFailed()) {
                 CommitCounters.incrementAfterCommit(failed);
-                log.warn("transfer {} marked SETTLEMENT_FAILED", transferId);
+                log.warn("transfer {} marked SETTLEMENT_FAILED", event.transferId());
             }
         });
     }
