@@ -47,8 +47,8 @@ public class TransferAppService {
     public TransferResponse get(Caller caller, UUID id) {
         Transfer t = transferRepo.findById(id).orElseThrow(() -> new NotFoundException("transfer " + id + " not found"));
         if (!caller.admin()) {
-            boolean party = accounts.findOwnerById(t.getFromAccountId()).map(caller.name()::equals).orElse(false)
-                    || accounts.findOwnerById(t.getToAccountId()).map(caller.name()::equals).orElse(false);
+            boolean party = accounts.findOwnerById(t.getFromAccountId()).map(caller::canAccess).orElse(false)
+                    || accounts.findOwnerById(t.getToAccountId()).map(caller::canAccess).orElse(false);
             if (!party) {
                 throw new NotFoundException("transfer " + id + " not found");
             }

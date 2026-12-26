@@ -13,6 +13,8 @@ import java.util.UUID;
 @Table(name = "accounts")
 public class Account {
 
+    public static final String FUNDING_OWNER = "SYSTEM:FUNDING";
+
     @Id
     private UUID id;
 

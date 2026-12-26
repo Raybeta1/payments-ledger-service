@@ -3,7 +3,6 @@ package io.github.raybeta1.ledger.transfer;
 import io.github.raybeta1.ledger.account.Account;
 import io.github.raybeta1.ledger.account.AccountRepository;
 import io.github.raybeta1.ledger.account.AccountType;
-import io.github.raybeta1.ledger.account.AccountService;
 import io.github.raybeta1.ledger.account.LedgerEntry;
 import io.github.raybeta1.ledger.account.LedgerEntry.Direction;
 import io.github.raybeta1.ledger.account.LedgerEntryRepository;
@@ -65,7 +64,7 @@ public class TransferService {
         if (to.getType() != AccountType.USER
                 || (kind == TransferKind.TRANSFER && from.getType() != AccountType.USER)
                 || (kind == TransferKind.DEPOSIT && (from.getType() != AccountType.SYSTEM
-                        || !AccountService.FUNDING_OWNER.equals(from.getOwner())))) {
+                        || !Account.FUNDING_OWNER.equals(from.getOwner())))) {
             throw new BadRequestException("invalid account types for " + kind);
         }
 

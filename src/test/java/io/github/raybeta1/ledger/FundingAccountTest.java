@@ -2,14 +2,39 @@ package io.github.raybeta1.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 
 /** Funding accounts are internal to deposits, not ordinary payment endpoints. */
 class FundingAccountTest extends IntegrationTest {
+    @Test
+    void matchingTheReservedOwnerNameDoesNotGrantAccessToSystemFundsOrDepositRecords() {
+        String admin = adminToken();
+        UUID customer = openAccount(token(uniqueUser("reserved-owner")));
+        var deposit = call(HttpMethod.POST, "/api/accounts/" + customer + "/deposits", admin,
+                Map.of("amount", 10), UUID.randomUUID().toString());
+        assertThat(deposit.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        UUID funding = jdbc.queryForObject("""
+                select id from accounts where owner = 'SYSTEM:FUNDING' and currency = 'USD' and type = 'SYSTEM'
+                """, UUID.class);
+        String reserved = token("SYSTEM:FUNDING");
+        assertThat(call(HttpMethod.GET, "/api/accounts/" + funding, reserved, null, null).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(call(HttpMethod.GET, "/api/transfers/" + deposit.getBody().get("id"),
+                reserved, null, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        var directory = http.exchange("/api/accounts", HttpMethod.GET, new HttpEntity<>(headers(reserved)), List.class);
+        assertThat(directory.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(directory.getBody()).isEmpty();
+        assertThat(call(HttpMethod.POST, "/api/accounts", admin,
+                Map.of("owner", "SYSTEM:FUNDING", "currency", "USD"), null).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
     @Test
     void rejectedFundingTransferReleasesItsKeyForACorrectedPayment() {
         String admin = adminToken();
