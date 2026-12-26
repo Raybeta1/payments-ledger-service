@@ -45,7 +45,7 @@ class SettlementListenerTest {
         listener.onDeadLetter(record("posted.DLT", payload));
 
         verify(settlement).settle(argThat(received -> received.equals(event)));
-        verify(settlement).markFailed(event.transferId());
+        verify(settlement).markFailed(event);
     }
 
     private ConsumerRecord<String, String> record(String topic, String payload) {

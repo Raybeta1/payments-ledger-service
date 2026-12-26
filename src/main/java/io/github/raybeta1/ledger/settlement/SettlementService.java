@@ -88,11 +88,12 @@ public class SettlementService {
 
     /** Called for events that landed in the dead-letter topic. */
     @Transactional
-    public void markFailed(UUID transferId) {
-        transfers.findByIdForUpdate(transferId).ifPresent(t -> {
+    public void markFailed(TransferPostedEvent event) {
+        transfers.findByIdForUpdate(event.transferId()).ifPresent(t -> {
+            requireMatchingPosting(t, event);
             if (t.markSettlementFailed()) {
                 CommitCounters.incrementAfterCommit(failed);
-                log.warn("transfer {} marked SETTLEMENT_FAILED", transferId);
+                log.warn("transfer {} marked SETTLEMENT_FAILED", event.transferId());
             }
         });
     }

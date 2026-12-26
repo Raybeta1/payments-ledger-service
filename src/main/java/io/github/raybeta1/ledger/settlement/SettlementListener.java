@@ -37,7 +37,7 @@ public class SettlementListener {
     @KafkaListener(id = DLT_LISTENER_ID, groupId = "settlement-dlt", topics = "${ledger.outbox.topic}.DLT")
     public void onDeadLetter(ConsumerRecord<String, String> record) {
         try {
-            settlement.markFailed(parse(record).transferId());
+            settlement.markFailed(parse(record));
         } catch (PermanentSettlementException e) {
             // Invalid envelope: leave it in the DLT for inspection without updating a transfer.
         }

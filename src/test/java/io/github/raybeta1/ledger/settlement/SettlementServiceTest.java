@@ -1,5 +1,6 @@
 package io.github.raybeta1.ledger.settlement;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -11,6 +12,7 @@ import io.github.raybeta1.ledger.transfer.Transfer;
 import io.github.raybeta1.ledger.transfer.TransferKind;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
 import io.github.raybeta1.ledger.transfer.TransferRepository;
+import io.github.raybeta1.ledger.transfer.TransferStatus;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.List;
@@ -45,6 +47,21 @@ class SettlementServiceTest {
                         .hasMessageContaining("does not match");
             }
             verifyNoInteractions(records, gateway);
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    void mismatchedDeadLetterCannotMarkAnOtherwiseHealthyTransferFailed() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            var corrupt = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 1, "USD");
+            assertThatThrownBy(() -> service.markFailed(corrupt)).isInstanceOf(PermanentSettlementException.class);
+            assertThat(transfer.getStatus()).isEqualTo(TransferStatus.POSTED);
+            verifyNoInteractions(records, gateway, jdbc);
         } finally {
             meters.close();
         }
