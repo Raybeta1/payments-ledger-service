@@ -6,13 +6,16 @@ import io.github.raybeta1.ledger.ratelimit.RedisTokenBucket;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 class RedisTokenBucketTest extends IntegrationTest {
 
     @Autowired RedisTokenBucket bucket;
+    @Autowired StringRedisTemplate redis;
 
     @Test
     void allowsBurstThenRefills() throws Exception {
@@ -26,6 +29,25 @@ class RedisTokenBucketTest extends IntegrationTest {
 
         Thread.sleep(600); // 2 tokens/s -> at least one token back
         assertThat(bucket.tryConsume(key, 5, 2.0, 1).allowed()).isTrue();
+    }
+
+    @Test
+    void backwardsClockJumpCannotRecreditElapsedTime() {
+        String key = UUID.randomUUID().toString();
+        String redisKey = "ratelimit:" + key;
+        long future = System.currentTimeMillis() + 3_600_000;
+        try {
+            redis.opsForHash().put(redisKey, "tokens", "0");
+            redis.opsForHash().put(redisKey, "ts", Long.toString(future));
+            var denied = bucket.tryConsume(key, 10, 1, 1);
+            assertThat(denied.allowed()).isFalse();
+            assertThat(denied.retryAfterMillis()).isGreaterThan(3_500_000L);
+            assertThat(redis.getExpire(redisKey, TimeUnit.MILLISECONDS)).isGreaterThan(3_500_000L);
+            assertThat(redis.opsForHash().get(redisKey, "ts")).isEqualTo(Long.toString(future));
+            assertThat(bucket.tryConsume(key, 10, 1, 1).remaining()).isZero();
+        } finally {
+            redis.delete(redisKey);
+        }
     }
 
     @Test
