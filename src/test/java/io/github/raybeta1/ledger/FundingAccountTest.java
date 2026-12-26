@@ -11,6 +11,22 @@ import org.springframework.http.HttpStatus;
 /** Funding accounts are internal to deposits, not ordinary payment endpoints. */
 class FundingAccountTest extends IntegrationTest {
     @Test
+    void rejectedFundingTransferReleasesItsKeyForACorrectedPayment() {
+        String admin = adminToken();
+        UUID from = openAccount(admin), to = openAccount(admin);
+        deposit(from, 100);
+        UUID funding = jdbc.queryForObject("""
+                select id from accounts where owner = 'SYSTEM:FUNDING' and currency = 'USD' and type = 'SYSTEM'
+                """, UUID.class);
+        String key = UUID.randomUUID().toString();
+        assertThat(transfer(admin, key, funding, to, 10).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(transfer(admin, key, from, to, 10).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(transfer(admin, key, from, to, 10).getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(balance(from)).isEqualTo(90);
+        assertThat(balance(to)).isEqualTo(10);
+    }
+
+    @Test
     void evenAnAdminCannotUseTheFundingAccountAsAnOrdinaryTransferParty() {
         String owner = token(uniqueUser("funding-boundary"));
         String admin = adminToken();
