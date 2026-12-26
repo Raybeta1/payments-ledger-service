@@ -27,11 +27,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final RedisTokenBucket bucket;
     private final LedgerProperties.RateLimit props;
     private final Counter rejected;
+    private final Counter unavailable;
 
     public RateLimitFilter(RedisTokenBucket bucket, LedgerProperties.RateLimit props, MeterRegistry meters) {
         this.bucket = bucket;
         this.props = props;
         this.rejected = Counter.builder("ledger.ratelimit.rejected").register(meters);
+        this.unavailable = Counter.builder("ledger.ratelimit.unavailable").register(meters);
     }
 
     @Override
@@ -48,6 +50,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         try {
             d = bucket.tryConsume(key, props.capacity(), props.refillPerSecond(), 1);
         } catch (RuntimeException e) {
+            unavailable.increment();
             if (props.failOpen()) {
                 log.warn("rate limiter unavailable, allowing request: {}", e.toString());
                 chain.doFilter(req, res);

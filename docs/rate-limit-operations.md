@@ -11,7 +11,9 @@ application has not made an allowance decision.
   instead. It does not attach the throttle retry header or process the request.
 
 Use `ledger_ratelimit_rejected_total` on `/actuator/prometheus` to count actual
-bucket denials, not Redis errors. In a local Compose stack,
+bucket denials, not Redis errors. The separate
+`ledger_ratelimit_unavailable_total` counts failed allowance checks under
+both availability policies; it does not include ordinary 429 responses. In a local Compose stack,
 `docker compose logs app redis` helps separate Redis connectivity problems from
 normal throttling. After restoring Redis, check an ordinary authenticated
 request for `X-RateLimit-Remaining` before calling limiter recovery complete.

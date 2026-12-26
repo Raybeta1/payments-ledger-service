@@ -27,6 +27,9 @@ public class RedisTokenBucket {
     }
 
     public Decision tryConsume(String bucket, int capacity, double refillPerSecond, int tokens) {
+        if (tokens < 1 || tokens > capacity) {
+            throw new IllegalArgumentException("requested tokens must be between 1 and bucket capacity");
+        }
         @SuppressWarnings("unchecked")
         List<Long> r = redis.execute(SCRIPT, List.of("ratelimit:" + bucket),
                 String.valueOf(capacity), String.valueOf(refillPerSecond), String.valueOf(tokens));

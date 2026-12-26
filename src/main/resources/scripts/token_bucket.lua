@@ -21,6 +21,7 @@ if tokens == nil then
 end
 
 local elapsed = math.max(0, now - ts)
+local clock_debt = math.max(0, ts - now)
 tokens = math.min(capacity, tokens + elapsed * rate / 1000)
 
 local allowed = 0
@@ -29,9 +30,13 @@ if tokens >= requested then
   tokens = tokens - requested
   allowed = 1
 else
-  retry_after = math.ceil((requested - tokens) * 1000 / rate)
+  retry_after = math.min(9007199254740991, math.ceil((requested - tokens) * 1000 / rate) + clock_debt)
 end
 
-redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', now)
-redis.call('PEXPIRE', KEYS[1], math.ceil(capacity * 1000 / rate) + 1000)
+-- Preserve the high-water timestamp on a backwards clock jump. Otherwise
+-- the same elapsed time would be credited again when the clock recovers.
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', math.max(now, ts))
+-- Do not let expiry reset the bucket before the clock catches up.
+local ttl = math.min(9007199254740991, math.ceil(capacity * 1000 / rate) + 1000 + clock_debt)
+redis.call('PEXPIRE', KEYS[1], string.format('%.0f', ttl))
 return {allowed, retry_after, math.floor(tokens)}

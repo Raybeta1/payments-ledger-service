@@ -38,6 +38,7 @@ class RateLimitAvailabilityTest {
                 verifyNoInteractions(chain);
             }
             assertThat(meters.get("ledger.ratelimit.rejected").counter().count()).isZero();
+            assertThat(meters.get("ledger.ratelimit.unavailable").counter().count()).isEqualTo(1);
         } finally {
             meters.close();
         }
