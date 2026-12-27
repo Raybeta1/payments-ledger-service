@@ -32,6 +32,9 @@ class RequestValidationTest {
         assertThat(invalidFields(new CreateAccountRequest(null, null))).isEmpty();
         assertThat(invalidFields(new CreateAccountRequest("usd", "x".repeat(101))))
                 .containsExactlyInAnyOrder("currency", "owner");
+        assertThat(invalidFields(new CreateAccountRequest("USD", "bad" + (char) 0 + "owner")))
+                .containsExactly("owner");
+        assertThat(invalidFields(new CreateAccountRequest("USD", ""))).isEmpty();
         assertThat(invalidFields(new DepositRequest(-1))).containsExactly("amount");
     }
 }

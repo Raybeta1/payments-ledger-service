@@ -89,12 +89,12 @@ public class SettlementService {
     /** Called for events that landed in the dead-letter topic. */
     @Transactional
     public void markFailed(TransferPostedEvent event) {
-        transfers.findByIdForUpdate(event.transferId()).ifPresent(t -> {
-            requireMatchingPosting(t, event);
-            if (t.markSettlementFailed()) {
-                CommitCounters.incrementAfterCommit(failed);
-                log.warn("transfer {} marked SETTLEMENT_FAILED", event.transferId());
-            }
-        });
+        Transfer t = transfers.findByIdForUpdate(event.transferId())
+                .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
+        requireMatchingPosting(t, event);
+        if (t.markSettlementFailed()) {
+            CommitCounters.incrementAfterCommit(failed);
+            log.warn("transfer {} marked SETTLEMENT_FAILED", event.transferId());
+        }
     }
 }

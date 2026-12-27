@@ -3,6 +3,10 @@ package io.github.raybeta1.ledger.settlement;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
@@ -21,12 +25,15 @@ public class SettlementListener {
     public static final String LISTENER_ID = "settlement";
     public static final String DLT_LISTENER_ID = "settlement-dlt";
 
+    private static final Logger log = LoggerFactory.getLogger(SettlementListener.class);
+    private final Counter invalidDeadLetters;
     private final SettlementService settlement;
     private final ObjectMapper mapper;
 
-    public SettlementListener(SettlementService settlement, ObjectMapper mapper) {
+    public SettlementListener(SettlementService settlement, ObjectMapper mapper, MeterRegistry meters) {
         this.settlement = settlement;
         this.mapper = mapper;
+        this.invalidDeadLetters = Counter.builder("ledger.settlement.dlt.invalid").register(meters);
     }
 
     @KafkaListener(id = LISTENER_ID, groupId = "settlement", topics = "${ledger.outbox.topic}")
@@ -39,7 +46,10 @@ public class SettlementListener {
         try {
             settlement.markFailed(parse(record));
         } catch (PermanentSettlementException e) {
-            // Invalid envelope: leave it in the DLT for inspection without updating a transfer.
+            // Leave the durable DLT record for inspection without logging its payload.
+            invalidDeadLetters.increment();
+            log.warn("invalid settlement DLT record at {}-{} offset {}", record.topic(), record.partition(),
+                    record.offset());
         }
     }
 

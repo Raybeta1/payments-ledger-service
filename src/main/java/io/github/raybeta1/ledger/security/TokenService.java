@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class TokenService {
 
+    static final String ISSUER = "payments-ledger-service";
+
     private final JwtEncoder encoder;
     private final LedgerProperties props;
 
@@ -25,7 +27,7 @@ public class TokenService {
     public String issue(String subject, List<String> roles) {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()
-                .issuer("payments-ledger-service")
+                .issuer(ISSUER)
                 .subject(subject)
                 .issuedAt(now)
                 .expiresAt(now.plus(props.security().tokenTtl()))

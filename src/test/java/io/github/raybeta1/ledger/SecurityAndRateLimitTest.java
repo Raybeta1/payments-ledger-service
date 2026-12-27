@@ -3,6 +3,7 @@ package io.github.raybeta1.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpEntity;
@@ -16,6 +17,25 @@ class SecurityAndRateLimitTest extends IntegrationTest {
         assertThat(http.exchange("/api/accounts", HttpMethod.GET, new HttpEntity<>(headers(null)), String.class)
                 .getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void devEndpointRejectsMalformedPrincipalsAndRolesBeforeMinting() {
+        for (Map<String, Object> request : List.<Map<String, Object>>of(
+                Map.of("subject", "x".repeat(101), "roles", List.of("USER")),
+                Map.of("subject", "bad" + (char) 0 + "name", "roles", List.of("USER")),
+                Map.of("subject", "alice", "roles", List.of("UNKNOWN")),
+                Map.of("subject", "alice", "roles", List.of()))) {
+            assertThat(call(HttpMethod.POST, "/auth/token", null, request, null).getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        var valid = call(HttpMethod.POST, "/auth/token", null,
+                Map.of("subject", uniqueUser("dev"), "roles", List.of("USER")), null);
+        assertThat(valid.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var accounts = http.exchange("/api/accounts", HttpMethod.GET,
+                new HttpEntity<>(headers((String) valid.getBody().get("token"))), List.class);
+        assertThat(accounts.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(accounts.getBody()).isEmpty();
     }
 
     @Test

@@ -18,8 +18,8 @@ public record LedgerProperties(
     public record Security(String jwtSecret, @DefaultValue("false") boolean devTokenEndpoint,
                            @DefaultValue("PT1H") Duration tokenTtl) {
         public Security {
-            if (tokenTtl == null || tokenTtl.isZero() || tokenTtl.isNegative()) {
-                throw new IllegalArgumentException("ledger.security.token-ttl must be positive");
+            if (tokenTtl == null || tokenTtl.compareTo(Duration.ofSeconds(1)) < 0) {
+                throw new IllegalArgumentException("ledger.security.token-ttl must be at least one second");
             }
         }
     }

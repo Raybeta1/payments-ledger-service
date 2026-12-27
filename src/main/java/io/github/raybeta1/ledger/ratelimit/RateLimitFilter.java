@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -38,14 +39,21 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !props.enabled() || !request.getRequestURI().startsWith("/api/");
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return !props.enabled() || !path.startsWith("/api/");
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        String key = auth != null && auth.isAuthenticated() ? "user:" + auth.getName() : "ip:" + req.getRemoteAddr();
+        // Unauthenticated requests must reach the security entry point, not
+        // receive a bucket response that masks missing or invalid credentials.
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            chain.doFilter(req, res);
+            return;
+        }
+        String key = "user:" + auth.getName();
         RedisTokenBucket.Decision d;
         try {
             d = bucket.tryConsume(key, props.capacity(), props.refillPerSecond(), 1);
@@ -56,7 +64,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 chain.doFilter(req, res);
                 return;
             }
-            res.sendError(HttpStatus.SERVICE_UNAVAILABLE.value());
+            res.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+            res.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            res.getWriter().write("""
+                    {"type":"https://ledger.example/problems/rate-limiter-unavailable",
+                     "title":"rate limiter unavailable","status":503,
+                     "detail":"allowance check unavailable"}""");
             return;
         }
         res.setHeader("X-RateLimit-Remaining", String.valueOf(d.remaining()));

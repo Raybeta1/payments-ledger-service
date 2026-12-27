@@ -6,6 +6,7 @@ import io.github.raybeta1.ledger.ratelimit.RateLimitFilter;
 import io.github.raybeta1.ledger.ratelimit.RedisTokenBucket;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.context.annotation.Bean;
@@ -14,9 +15,13 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -51,7 +56,16 @@ public class SecurityConfig {
     }
 
     static SecretKey key(LedgerProperties props) {
-        byte[] secret = props.security().jwtSecret().getBytes(StandardCharsets.UTF_8);
+        String configured = props.security().jwtSecret();
+        if (configured == null || configured.isBlank()) {
+            throw new IllegalStateException("ledger.security.jwt-secret must be configured");
+        }
+        if (!props.security().devTokenEndpoint()
+                && (configured.equals("change-me-change-me-change-me-change-me")
+                    || configured.equals("local-dev-secret-local-dev-secret-0123"))) {
+            throw new IllegalStateException("ledger.security.jwt-secret must not be a published demo key");
+        }
+        byte[] secret = configured.getBytes(StandardCharsets.UTF_8);
         if (secret.length < 32) {
             throw new IllegalStateException("ledger.security.jwt-secret must be at least 32 bytes");
         }
@@ -60,7 +74,26 @@ public class SecurityConfig {
 
     @Bean
     JwtDecoder jwtDecoder(LedgerProperties props) {
-        return NimbusJwtDecoder.withSecretKey(key(props)).macAlgorithm(MacAlgorithm.HS256).build();
+        var decoder = NimbusJwtDecoder.withSecretKey(key(props)).macAlgorithm(MacAlgorithm.HS256).build();
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), jwt -> {
+            if (!TokenService.ISSUER.equals(jwt.getClaimAsString("iss")) || jwt.getExpiresAt() == null) {
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                        "token issuer or expiration is invalid", null));
+            }
+            String subject = jwt.getSubject();
+            if (subject == null || subject.isBlank() || subject.length() > 100 || subject.indexOf(0) >= 0) {
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                        "token subject is invalid", null));
+            }
+            Object roles = jwt.getClaims().get("roles");
+            if (!(roles instanceof List<?> values) || values.isEmpty()
+                    || values.stream().anyMatch(role -> !"USER".equals(role) && !"ADMIN".equals(role))) {
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                        "token roles are invalid", null));
+            }
+            return OAuth2TokenValidatorResult.success();
+        }));
+        return decoder;
     }
 
     @Bean

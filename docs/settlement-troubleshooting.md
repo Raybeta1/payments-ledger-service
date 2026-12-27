@@ -131,6 +131,8 @@ the locked transfer before invoking the gateway. The dead-letter consumer makes
 the same check before transitioning a pending transfer to failure. Missing or
 mismatched details leave the transfer unchanged for investigation; do not treat
 a dead-letter record alone as proof that the referenced transfer failed.
-Compare the preserved payload with the stored transfer and outbox record.
+Watch `ledger_settlement_dlt_invalid_total` and the logged topic, partition,
+and offset to locate the preserved record without exposing its payload in logs.
+Compare that payload with the stored transfer and outbox record.
 This is a consistency check, not message authentication or exactly-once
 external settlement.
