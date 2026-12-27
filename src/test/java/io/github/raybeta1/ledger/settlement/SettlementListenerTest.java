@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -54,6 +55,16 @@ class SettlementListenerTest {
                 .isInstanceOf(PermanentSettlementException.class).hasMessageContaining("invalid posting details");
         assertThatCode(() -> listener.onDeadLetter(record("posted.DLT", payload))).doesNotThrowAnyException();
         verifyNoInteractions(settlement);
+        assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(1);
+    }
+
+    @Test
+    void aWellFormedButOrphanedDeadLetterIsCountedWithoutRetrying() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
+                UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+        doThrow(new PermanentSettlementException("unknown transfer")).when(settlement).markFailed(event);
+        assertThatCode(() -> listener.onDeadLetter(record("posted.DLT", mapper.writeValueAsString(event))))
+                .doesNotThrowAnyException();
         assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(1);
     }
 

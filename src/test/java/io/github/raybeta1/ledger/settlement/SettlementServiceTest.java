@@ -67,6 +67,21 @@ class SettlementServiceTest {
         }
     }
 
+    @Test
+    void orphanedDeadLetterIsAnInvalidRecordNotASuccessfulTransition() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            var event = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "USD");
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.empty());
+            assertThatThrownBy(() -> service.markFailed(event)).isInstanceOf(PermanentSettlementException.class)
+                    .hasMessageContaining("unknown transfer");
+            verifyNoInteractions(jdbc, records, gateway);
+        } finally {
+            meters.close();
+        }
+    }
+
     private TransferPostedEvent event(TransferKind kind, UUID from, UUID to, long amount, String currency) {
         return new TransferPostedEvent(UUID.randomUUID(), transfer.getId(), kind, from, to, amount, currency,
                 Instant.EPOCH);
