@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -46,7 +47,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        String key = auth != null && auth.isAuthenticated() ? "user:" + auth.getName() : "ip:" + req.getRemoteAddr();
+        // Unauthenticated requests must reach the security entry point, not
+        // receive a bucket response that masks missing or invalid credentials.
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            chain.doFilter(req, res);
+            return;
+        }
+        String key = "user:" + auth.getName();
         RedisTokenBucket.Decision d;
         try {
             d = bucket.tryConsume(key, props.capacity(), props.refillPerSecond(), 1);

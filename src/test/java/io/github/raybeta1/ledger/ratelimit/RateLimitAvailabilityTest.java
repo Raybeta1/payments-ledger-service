@@ -14,10 +14,45 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 class RateLimitAvailabilityTest {
+    @BeforeEach
+    void authenticate() {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "alice", "", AuthorityUtils.createAuthorityList("ROLE_USER")));
+    }
+
+    @AfterEach
+    void clearAuthentication() {
+        SecurityContextHolder.clearContext();
+    }
+
+
+    @org.junit.jupiter.api.Test
+    void missingAuthenticationDoesNotConsultRedisOrOverrideTheSecurityResponse() throws Exception {
+        SecurityContextHolder.clearContext();
+        var bucket = mock(RedisTokenBucket.class);
+        var request = new MockHttpServletRequest("GET", "/api/accounts");
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+        var meters = new SimpleMeterRegistry();
+        try {
+            new RateLimitFilter(bucket, new LedgerProperties.RateLimit(true, 10, 1, false), meters)
+                    .doFilter(request, response, chain);
+            verify(chain).doFilter(request, response);
+            verifyNoInteractions(bucket);
+        } finally {
+            meters.close();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void followsTheConfiguredAvailabilityPolicyWhenRedisIsUnavailable(boolean failOpen) throws Exception {
