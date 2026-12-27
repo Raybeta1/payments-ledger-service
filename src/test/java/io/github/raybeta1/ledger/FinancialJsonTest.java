@@ -9,6 +9,15 @@ import org.springframework.http.HttpStatus;
 
 class FinancialJsonTest extends IntegrationTest {
     @Test
+    void aSecondJsonValueDoesNotGetSilentlyIgnoredAfterAPaymentRequest() {
+        UUID to = openAccount(token(uniqueUser("trailing-json")));
+        assertThat(call(HttpMethod.POST, "/api/accounts/" + to + "/deposits", adminToken(),
+                "{\"amount\":10}{\"amount\":20}", UUID.randomUUID().toString()).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(balance(to)).isZero();
+    }
+
+    @Test
     void duplicateAmountPropertiesAreRejectedBeforeFundsMove() {
         String owner = token(uniqueUser("duplicate-json"));
         UUID from = openAccount(owner), to = openAccount(owner);
