@@ -39,6 +39,9 @@ For the accounting checks and report fields, see [reading the ledger audit](docs
 Requires Docker Compose, Bash, curl and jq. Run this from the repository root.
 Use this stack only on a trusted local machine: Compose publishes ports on
 127.0.0.1 and enables the development token endpoint with example credentials.
+Outside this local demo, disable the development endpoint and supply a
+unique, randomly generated signing secret (at least 32 bytes). Startup
+rejects the published example keys when development mode is disabled.
 Do not expose it to an untrusted network.
 
 ```bash

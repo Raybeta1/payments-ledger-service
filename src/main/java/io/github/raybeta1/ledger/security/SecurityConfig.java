@@ -51,7 +51,16 @@ public class SecurityConfig {
     }
 
     static SecretKey key(LedgerProperties props) {
-        byte[] secret = props.security().jwtSecret().getBytes(StandardCharsets.UTF_8);
+        String configured = props.security().jwtSecret();
+        if (configured == null || configured.isBlank()) {
+            throw new IllegalStateException("ledger.security.jwt-secret must be configured");
+        }
+        if (!props.security().devTokenEndpoint()
+                && (configured.equals("change-me-change-me-change-me-change-me")
+                    || configured.equals("local-dev-secret-local-dev-secret-0123"))) {
+            throw new IllegalStateException("ledger.security.jwt-secret must not be a published demo key");
+        }
+        byte[] secret = configured.getBytes(StandardCharsets.UTF_8);
         if (secret.length < 32) {
             throw new IllegalStateException("ledger.security.jwt-secret must be at least 32 bytes");
         }
