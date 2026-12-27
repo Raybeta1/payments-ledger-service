@@ -57,7 +57,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 chain.doFilter(req, res);
                 return;
             }
-            res.sendError(HttpStatus.SERVICE_UNAVAILABLE.value());
+            res.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+            res.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            res.getWriter().write("""
+                    {"type":"https://ledger.example/problems/rate-limiter-unavailable",
+                     "title":"rate limiter unavailable","status":503,
+                     "detail":"allowance check unavailable"}""");
             return;
         }
         res.setHeader("X-RateLimit-Remaining", String.valueOf(d.remaining()));

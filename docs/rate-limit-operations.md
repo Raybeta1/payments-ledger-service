@@ -8,7 +8,7 @@ application has not made an allowance decision.
   without a rate-limit decision. Watch the application warning and Redis
   availability; the rejection counter does not increase for bypassed requests.
 - With `ledger.rate-limit.fail-open=false`, the application returns HTTP 503
-  instead. It does not attach the throttle retry header or process the request.
+  instead, with a `rate-limiter-unavailable` problem response. It does not attach the throttle retry header or process the request.
 
 Use `ledger_ratelimit_rejected_total` on `/actuator/prometheus` to count actual
 bucket denials, not Redis errors. The separate

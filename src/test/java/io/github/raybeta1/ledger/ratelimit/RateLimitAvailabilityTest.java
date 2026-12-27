@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.raybeta1.ledger.config.LedgerProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
@@ -36,6 +37,11 @@ class RateLimitAvailabilityTest {
                 verify(chain).doFilter(request, response);
             } else {
                 verifyNoInteractions(chain);
+                assertThat(response.getContentType()).startsWith("application/problem+json");
+                var problem = new ObjectMapper().readTree(response.getContentAsString());
+                assertThat(problem.get("status").asInt()).isEqualTo(503);
+                assertThat(problem.get("type").asText()).endsWith("/rate-limiter-unavailable");
+                assertThat(response.getContentAsString()).doesNotContain("Redis unavailable");
             }
             assertThat(meters.get("ledger.ratelimit.rejected").counter().count()).isZero();
             assertThat(meters.get("ledger.ratelimit.unavailable").counter().count()).isEqualTo(1);
