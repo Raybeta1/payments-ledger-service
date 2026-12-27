@@ -36,6 +36,17 @@ class JwtContractTest {
         }
     }
 
+    @Test
+    void authenticatedPrincipalMustFitTheLedgerOwnerAndIdempotencyKeyColumns() {
+        for (String subject : new String[] {"", " ", "x".repeat(101), "bad" + (char) 0 + "name"}) {
+            var claims = base().subject(subject).issuer(TokenService.ISSUER)
+                    .expiresAt(Instant.now().plusSeconds(600)).build();
+            assertThatThrownBy(() -> decoder.decode(sign(claims))).isInstanceOf(JwtException.class);
+        }
+        assertThat(decoder.decode(new TokenService(encoder, props).issue("x".repeat(100), List.of("USER")))
+                .getSubject()).hasSize(100);
+    }
+
     private JwtClaimsSet.Builder base() {
         return JwtClaimsSet.builder().subject("alice").claim("roles", List.of("USER"));
     }

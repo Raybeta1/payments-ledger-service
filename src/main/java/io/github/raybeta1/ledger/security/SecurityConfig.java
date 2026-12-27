@@ -79,6 +79,11 @@ public class SecurityConfig {
                 return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
                         "token issuer or expiration is invalid", null));
             }
+            String subject = jwt.getSubject();
+            if (subject == null || subject.isBlank() || subject.length() > 100 || subject.indexOf(0) >= 0) {
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                        "token subject is invalid", null));
+            }
             return OAuth2TokenValidatorResult.success();
         }));
         return decoder;
