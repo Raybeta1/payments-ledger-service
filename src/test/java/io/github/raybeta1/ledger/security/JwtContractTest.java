@@ -47,6 +47,17 @@ class JwtContractTest {
                 .getSubject()).hasSize(100);
     }
 
+    @Test
+    void rolesMustBeAnArrayOfRecognizedAuthorities() {
+        for (Object roles : List.of("ADMIN", List.of(), List.of("USER", "UNKNOWN"), List.of(123))) {
+            var claims = base().claim("roles", roles).issuer(TokenService.ISSUER)
+                    .expiresAt(Instant.now().plusSeconds(600)).build();
+            assertThatThrownBy(() -> decoder.decode(sign(claims))).isInstanceOf(JwtException.class);
+        }
+        assertThat(decoder.decode(new TokenService(encoder, props).issue("admin", List.of("USER", "ADMIN")))
+                .getSubject()).isEqualTo("admin");
+    }
+
     private JwtClaimsSet.Builder base() {
         return JwtClaimsSet.builder().subject("alice").claim("roles", List.of("USER"));
     }

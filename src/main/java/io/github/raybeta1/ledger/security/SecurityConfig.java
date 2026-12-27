@@ -6,6 +6,7 @@ import io.github.raybeta1.ledger.ratelimit.RateLimitFilter;
 import io.github.raybeta1.ledger.ratelimit.RedisTokenBucket;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.context.annotation.Bean;
@@ -83,6 +84,12 @@ public class SecurityConfig {
             if (subject == null || subject.isBlank() || subject.length() > 100 || subject.indexOf(0) >= 0) {
                 return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
                         "token subject is invalid", null));
+            }
+            Object roles = jwt.getClaims().get("roles");
+            if (!(roles instanceof List<?> values) || values.isEmpty()
+                    || values.stream().anyMatch(role -> !"USER".equals(role) && !"ADMIN".equals(role))) {
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                        "token roles are invalid", null));
             }
             return OAuth2TokenValidatorResult.success();
         }));
