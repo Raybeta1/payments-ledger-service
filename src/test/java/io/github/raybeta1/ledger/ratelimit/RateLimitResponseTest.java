@@ -17,6 +17,26 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 class RateLimitResponseTest {
     @Test
+    void apiIsStillThrottledWhenTheServiceRunsBelowAContextPath() throws Exception {
+        var bucket = mock(RedisTokenBucket.class);
+        when(bucket.tryConsume(anyString(), eq(10), eq(1.0), eq(1)))
+                .thenReturn(new RedisTokenBucket.Decision(false, 1000, 0));
+        var request = new MockHttpServletRequest("GET", "/ledger/api/accounts");
+        request.setContextPath("/ledger");
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+        var meters = new SimpleMeterRegistry();
+        try {
+            new RateLimitFilter(bucket, new LedgerProperties.RateLimit(true, 10, 1, true), meters)
+                    .doFilter(request, response, chain);
+            assertThat(response.getStatus()).isEqualTo(429);
+            verifyNoInteractions(chain);
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
     void roundsTheRetryDelayUpAndReportsTheDenialWithoutCallingTheHandler() throws Exception {
         var bucket = mock(RedisTokenBucket.class);
         when(bucket.tryConsume(anyString(), eq(10), eq(1.0), eq(1)))
