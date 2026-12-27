@@ -11,7 +11,7 @@ public final class AccountDtos {
 
     /** @param owner optional; only admins may open accounts for someone else */
     public record CreateAccountRequest(@Pattern(regexp = "[A-Z]{3}") String currency,
-                                       @Size(max = 100) String owner) {}
+                                       @Size(max = 100) @Pattern(regexp = "[^\\x00]*") String owner) {}
 
     public record DepositRequest(@Positive long amount) {}
 
