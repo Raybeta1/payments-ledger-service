@@ -9,6 +9,20 @@ import org.springframework.http.HttpStatus;
 
 class FinancialJsonTest extends IntegrationTest {
     @Test
+    void duplicateAmountPropertiesAreRejectedBeforeFundsMove() {
+        String owner = token(uniqueUser("duplicate-json"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        deposit(from, 100);
+        String bad = """
+                {"fromAccountId":"%s","toAccountId":"%s","amount":10,"amount":20,"currency":"USD"}
+                """.formatted(from, to);
+        assertThat(call(HttpMethod.POST, "/api/transfers", owner, bad, UUID.randomUUID().toString())
+                .getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(balance(from)).isEqualTo(100);
+        assertThat(balance(to)).isZero();
+    }
+
+    @Test
     void fractionalMinorUnitsCannotBeSilentlyTruncatedDuringEitherWrite() {
         String owner = token(uniqueUser("fractional"));
         UUID from = openAccount(owner), to = openAccount(owner);
