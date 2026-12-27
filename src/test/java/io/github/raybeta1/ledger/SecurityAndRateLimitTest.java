@@ -32,8 +32,10 @@ class SecurityAndRateLimitTest extends IntegrationTest {
         var valid = call(HttpMethod.POST, "/auth/token", null,
                 Map.of("subject", uniqueUser("dev"), "roles", List.of("USER")), null);
         assertThat(valid.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(call(HttpMethod.GET, "/api/accounts", (String) valid.getBody().get("token"), null, null)
-                .getStatusCode()).isEqualTo(HttpStatus.OK);
+        var accounts = http.exchange("/api/accounts", HttpMethod.GET,
+                new HttpEntity<>(headers((String) valid.getBody().get("token"))), List.class);
+        assertThat(accounts.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(accounts.getBody()).isEmpty();
     }
 
     @Test
