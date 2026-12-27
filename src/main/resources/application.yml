@@ -1,6 +1,9 @@
 spring:
   application:
     name: payments-ledger-service
+  jackson:
+    deserialization:
+      accept-float-as-int: false
   threads:
     virtual:
       enabled: true
