@@ -13,6 +13,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
+import org.springframework.util.backoff.FixedBackOff;
 
 @Configuration(proxyBeanMethods = false)
 public class KafkaConfig {
@@ -45,6 +46,17 @@ public class KafkaConfig {
         backoff.setMaxInterval(s.maxBackoff().toMillis());
         var handler = new DefaultErrorHandler(recoverer, backoff);
         handler.addNotRetryableExceptions(PermanentSettlementException.class);
+        String dlt = props.outbox().topic() + ".DLT";
+        // Applying the source retry limit to DLT processing can exhaust retries
+        // during a prolonged outage. Retain and pace this independent retry loop.
+        handler.setBackOffFunction((record, ex) -> dlt.equals(record.topic())
+                ? new FixedBackOff(s.maxBackoff().toMillis(), FixedBackOff.UNLIMITED_ATTEMPTS) : null);
+        var dltAttempts = Counter.builder("ledger.settlement.dlt.delivery.failures").register(meters);
+        handler.setRetryListeners((record, ex, attempt) -> {
+            if (dlt.equals(record.topic())) {
+                dltAttempts.increment();
+            }
+        });
         return handler;
     }
 

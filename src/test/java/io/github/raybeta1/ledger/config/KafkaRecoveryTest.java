@@ -9,9 +9,37 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.MessageListenerContainer;
+import org.apache.kafka.clients.consumer.Consumer;
+import java.time.Duration;
 import org.springframework.kafka.listener.ConsumerAwareRecordRecoverer;
 
 class KafkaRecoveryTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void configuredHandlerRetainsDeadLetterEvenWithZeroSourceRetries() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var props = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 1, true),
+                    new LedgerProperties.Settlement(0, Duration.ofMillis(1), 1, Duration.ofMillis(1)));
+            KafkaTemplate<String, String> template = mock(KafkaTemplate.class);
+            var handler = new KafkaConfig().kafkaErrorHandler(template, props, meters);
+            handler.setSeekAfterError(false);
+            var record = new ConsumerRecord<>("posted.DLT", 0, 1L, "key", "value");
+            Consumer<String, String> consumer = mock(Consumer.class);
+            var container = mock(MessageListenerContainer.class);
+            for (int i = 0; i < 3; i++) {
+                assertThat(handler.handleOne(new IllegalStateException("database outage"), record,
+                        consumer, container)).isFalse();
+            }
+            assertThat(meters.get("ledger.settlement.dlt.delivery.failures").counter().count()).isEqualTo(3);
+            assertThat(meters.get("ledger.settlement.dlt.recovery.failures").counter().count()).isZero();
+        } finally {
+            meters.close();
+        }
+    }
+
     @Test
     void deadLetterFailureIsNotAcknowledgedOrPublishedToAnotherTopic() {
         var publisher = mock(ConsumerAwareRecordRecoverer.class);
