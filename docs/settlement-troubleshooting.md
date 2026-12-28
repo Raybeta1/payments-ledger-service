@@ -136,3 +136,25 @@ and offset to locate the preserved record without exposing its payload in logs.
 Compare that payload with the stored transfer and outbox record.
 This is a consistency check, not message authentication or exactly-once
 external settlement.
+
+### A failing dead-letter consumer
+
+An infrastructure failure while processing an existing dead letter is different
+from an invalid envelope. The dead-letter consumer keeps its original record
+unacknowledged and retries at the configured maximum settlement backoff
+interval. It does not publish a second dead-letter topic. The single DLT
+partition can therefore be blocked until the failing record can be handled.
+
+Watch `ledger_settlement_dlt_delivery_failures_total` alongside the DLT
+consumer group lag and the oldest posted transfer age. A rise in
+`ledger_settlement_dlt_recovery_failures_total` means the handler refused to
+acknowledge or republish a failed DLT record. Restore database connectivity or
+resolve the underlying processing error first; don't reset offsets to hide the
+backlog. An invalid envelope that was deliberately inspected and skipped
+increments the separate invalid-record counter. Kafka retention still bounds
+how long records remain available; monitor lag and retention accordingly.
+
+A gateway reference that is missing, blank, too long for durable storage, or
+contains a NUL is treated as an unsuccessful attempt and retried. This is not
+evidence that an external settlement did not happen. A production gateway
+must use a stable idempotency identity and be reconciled independently.
