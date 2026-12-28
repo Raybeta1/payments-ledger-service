@@ -104,8 +104,10 @@ class IdempotencyTest extends IntegrationTest {
             for (String corrupt : java.util.Arrays.asList(null, "", "null", "{", "{}")) {
                 jdbc.update("update idempotency_keys set response_body = ? where principal = ? and idem_key = ?",
                         corrupt, user, key);
-                assertThat(transfer(t, key, from, to, 20).getStatusCode())
-                        .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                var failedReplay = transfer(t, key, from, to, 20);
+                assertThat(failedReplay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                assertThat(failedReplay.getBody().get("type"))
+                        .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
                 assertThat(balance(from)).isEqualTo(80);
                 assertThat(balance(to)).isEqualTo(20);
             }

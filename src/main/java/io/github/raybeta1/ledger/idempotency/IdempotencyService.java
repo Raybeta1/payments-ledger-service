@@ -60,7 +60,7 @@ public class IdempotencyService {
                 "update idempotency_keys set status_code = ?, response_body = ? where principal = ? and idem_key = ?",
                 status, toJson(response), principal, key);
         if (stored != 1) {
-            throw new IllegalStateException("could not store the idempotent response");
+            throw new StoredIdempotencyException("could not store the idempotent response");
         }
         return new IdempotentResult<>(status, response, false);
     }
@@ -75,7 +75,7 @@ public class IdempotencyService {
                     int status = rs.getInt("status_code");
                     String body = rs.getString("response_body");
                     if (status != expectedStatus || body == null || body.isBlank()) {
-                        throw new IllegalStateException("incomplete or invalid stored idempotency response");
+                        throw new StoredIdempotencyException("incomplete or invalid stored idempotency response");
                     }
                     try {
                         T decoded = mapper.readerFor(type)
@@ -84,14 +84,14 @@ public class IdempotencyService {
                                 .with(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
                                 .readValue(body);
                         if (decoded == null) {
-                            throw new IllegalStateException("null stored idempotency response");
+                            throw new StoredIdempotencyException("null stored idempotency response");
                         }
                         var result = new IdempotentResult<>(status, decoded, true);
                         replays.increment();
                         return result;
                     } catch (JsonProcessingException e) {
                         // Stored response and client key can contain sensitive identifiers.
-                        throw new IllegalStateException("corrupt stored idempotency response");
+                        throw new StoredIdempotencyException("corrupt stored idempotency response");
                     }
                 },
                 principal, key);
