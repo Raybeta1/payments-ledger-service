@@ -69,6 +69,17 @@ class SettlementListenerTest {
     }
 
     @Test
+    void databaseFailureWhileHandlingDeadLetterPropagatesForRedelivery() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
+                UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+        var failure = new org.springframework.dao.DataAccessResourceFailureException("database unavailable");
+        doThrow(failure).when(settlement).markFailed(event);
+        String payload = mapper.writeValueAsString(event);
+        assertThatThrownBy(() -> listener.onDeadLetter(record("posted.DLT", payload))).isSameAs(failure);
+        assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isZero();
+    }
+
+    @Test
     void validEventsAreDispatchedWithTheirOriginalIdentifiers() throws Exception {
         var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
                 UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
