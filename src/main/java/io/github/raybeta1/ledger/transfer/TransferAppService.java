@@ -31,12 +31,13 @@ public class TransferAppService {
 
     @Transactional
     public IdempotentResult<TransferResponse> transfer(Caller caller, String key, TransferRequest req) {
+        // Recheck current authorization even when the response is already stored.
+        String owner = accounts.findOwnerById(req.fromAccountId())
+                .orElseThrow(() -> new NotFoundException("account " + req.fromAccountId() + " not found"));
+        if (!caller.canAccess(owner)) {
+            throw new AccessDeniedException("you can only transfer from your own accounts");
+        }
         return idempotency.execute(caller.name(), key, req, 201, TransferResponse.class, () -> {
-            String owner = accounts.findOwnerById(req.fromAccountId())
-                    .orElseThrow(() -> new NotFoundException("account " + req.fromAccountId() + " not found"));
-            if (!caller.canAccess(owner)) {
-                throw new AccessDeniedException("you can only transfer from your own accounts");
-            }
             Transfer t = transfers.post(TransferKind.TRANSFER, req.fromAccountId(), req.toAccountId(), req.amount(),
                     req.currency());
             return TransferResponse.from(t);

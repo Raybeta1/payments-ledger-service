@@ -39,6 +39,42 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void replayCannotBypassCurrentSourceAccountAuthorization() {
+        String name = uniqueUser("role-change");
+        String admin = token(name, "ADMIN"), downgraded = token(name, "USER");
+        String customer = token(uniqueUser("customer"));
+        UUID from = openAccount(customer), to = openAccount(customer);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+
+        var first = transfer(admin, key, from, to, 20);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(transfer(downgraded, key, from, to, 20).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var replay = transfer(admin, key, from, to, 20);
+        assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(replay.getBody().get("id")).isEqualTo(first.getBody().get("id"));
+        assertThat(balance(from)).isEqualTo(80);
+        assertThat(balance(to)).isEqualTo(20);
+    }
+
+    @Test
+    void losingAdminRoleDoesNotPreventReplayOfAnOwnedTransfer() {
+        String name = uniqueUser("owned-replay");
+        String admin = token(name, "ADMIN"), user = token(name, "USER");
+        UUID from = openAccount(user), to = openAccount(user);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+        var first = transfer(admin, key, from, to, 20);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        var replay = transfer(user, key, from, to, 20);
+        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(replay.getBody().get("id")).isEqualTo(first.getBody().get("id"));
+        assertThat(balance(from)).isEqualTo(80);
+    }
+
+    @Test
     void sameKeyWithDifferentBodyIsRejected() {
         String t = token(uniqueUser("idem"));
         UUID from = openAccount(t), to = openAccount(t);
@@ -50,6 +86,42 @@ class IdempotencyTest extends IntegrationTest {
 
         assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
         assertThat(balance(from)).isEqualTo(900);
+    }
+
+    @Test
+    void incompleteStoredResponseFailsClosedWithoutPostingAgain() {
+        String user = uniqueUser("corrupt-response");
+        String t = token(user);
+        UUID from = openAccount(t), to = openAccount(t);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+        var original = transfer(t, key, from, to, 20);
+        assertThat(original.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        String body = jdbc.queryForObject(
+                "select response_body from idempotency_keys where principal = ? and idem_key = ?",
+                String.class, user, key);
+        try {
+            for (String corrupt : java.util.Arrays.asList(null, "", "null", "{", "{}")) {
+                jdbc.update("update idempotency_keys set response_body = ? where principal = ? and idem_key = ?",
+                        corrupt, user, key);
+                var failedReplay = transfer(t, key, from, to, 20);
+                assertThat(failedReplay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                assertThat(failedReplay.getBody().get("type"))
+                        .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
+                assertThat(balance(from)).isEqualTo(80);
+                assertThat(balance(to)).isEqualTo(20);
+            }
+            jdbc.update("update idempotency_keys set response_body = ?, status_code = 200 where principal = ? and idem_key = ?",
+                    body, user, key);
+            assertThat(transfer(t, key, from, to, 20).getStatusCode())
+                    .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        } finally {
+            jdbc.update("update idempotency_keys set response_body = ?, status_code = 201 where principal = ? and idem_key = ?",
+                    body, user, key);
+        }
+        var replay = transfer(t, key, from, to, 20);
+        assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(replay.getBody().get("id")).isEqualTo(original.getBody().get("id"));
     }
 
     @Test

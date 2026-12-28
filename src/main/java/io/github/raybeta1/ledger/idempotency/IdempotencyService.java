@@ -2,6 +2,7 @@ package io.github.raybeta1.ledger.idempotency;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import io.github.raybeta1.ledger.web.BadRequestException;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -44,36 +45,53 @@ public class IdempotencyService {
     @Transactional(propagation = Propagation.MANDATORY)
     public <T> IdempotentResult<T> execute(String principal, String key, Object request, int status,
                                            Class<T> responseType, Supplier<T> action) {
-        if (key == null || key.isBlank() || key.length() > 128) {
-            throw new BadRequestException("Idempotency-Key header must be 1-128 characters");
+        if (key == null || key.isBlank() || key.length() > 128 || key.indexOf(0) >= 0) {
+            throw new BadRequestException("Idempotency-Key header must be 1-128 characters without NUL");
         }
         String hash = sha256(toJson(request));
         int claimed = jdbc.update(
                 "insert into idempotency_keys (principal, idem_key, request_hash) values (?, ?, ?) on conflict do nothing",
                 principal, key, hash);
         if (claimed == 0) {
-            return replay(principal, key, hash, responseType);
+            return replay(principal, key, hash, status, responseType);
         }
         T response = action.get();
-        jdbc.update("update idempotency_keys set status_code = ?, response_body = ? where principal = ? and idem_key = ?",
+        int stored = jdbc.update(
+                "update idempotency_keys set status_code = ?, response_body = ? where principal = ? and idem_key = ?",
                 status, toJson(response), principal, key);
+        if (stored != 1) {
+            throw new StoredIdempotencyException("could not store the idempotent response");
+        }
         return new IdempotentResult<>(status, response, false);
     }
 
-    private <T> IdempotentResult<T> replay(String principal, String key, String hash, Class<T> type) {
+    private <T> IdempotentResult<T> replay(String principal, String key, String hash, int expectedStatus, Class<T> type) {
         return jdbc.queryForObject(
                 "select request_hash, status_code, response_body from idempotency_keys where principal = ? and idem_key = ?",
                 (rs, n) -> {
                     if (!rs.getString("request_hash").equals(hash)) {
                         throw new IdempotencyKeyReusedException(key);
                     }
+                    int status = rs.getInt("status_code");
+                    String body = rs.getString("response_body");
+                    if (status != expectedStatus || body == null || body.isBlank()) {
+                        throw new StoredIdempotencyException("incomplete or invalid stored idempotency response");
+                    }
                     try {
-                        var result = new IdempotentResult<>(rs.getInt("status_code"),
-                                mapper.readValue(rs.getString("response_body"), type), true);
+                        T decoded = mapper.readerFor(type)
+                                .with(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+                                .with(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                                .with(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
+                                .readValue(body);
+                        if (decoded == null) {
+                            throw new StoredIdempotencyException("null stored idempotency response");
+                        }
+                        var result = new IdempotentResult<>(status, decoded, true);
                         replays.increment();
                         return result;
                     } catch (JsonProcessingException e) {
-                        throw new IllegalStateException("corrupt stored response for key " + key, e);
+                        // Stored response and client key can contain sensitive identifiers.
+                        throw new StoredIdempotencyException("corrupt stored idempotency response");
                     }
                 },
                 principal, key);

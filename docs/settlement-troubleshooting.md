@@ -94,6 +94,14 @@ separately for debit and credit invariants.
 
 ## Avoid duplicate payments
 
+If a repeated idempotency key returns an internal error, distinguish an
+unavailable application from an incomplete stored response. The latter is
+an integrity issue: keep the key and original request, compare the durable
+transfer and ledger records, and investigate the stored response without
+logging its contents. A new key is a new operation, not a repair of the
+original response. A role change can prevent a formerly authorized replay;
+only a currently authorized caller can retrieve the relevant transfer.
+
 - If the original HTTP outcome is unclear, retry the exact same body and `Idempotency-Key` under the original caller. Do not use a new key just because settlement is slow.
 - The ledger audit checks accounting invariants. A clean audit does not imply that downstream settlement has succeeded.
 - The settlement consumer deduplicates successful deliveries by the event ID in the payload. A dead-letter record without a usable envelope is retained for inspection and cannot reliably identify a transfer to update.
@@ -136,3 +144,25 @@ and offset to locate the preserved record without exposing its payload in logs.
 Compare that payload with the stored transfer and outbox record.
 This is a consistency check, not message authentication or exactly-once
 external settlement.
+
+### A failing dead-letter consumer
+
+An infrastructure failure while processing an existing dead letter is different
+from an invalid envelope. The dead-letter consumer keeps its original record
+unacknowledged and retries at the configured maximum settlement backoff
+interval. It does not publish a second dead-letter topic. The single DLT
+partition can therefore be blocked until the failing record can be handled.
+
+Watch `ledger_settlement_dlt_delivery_failures_total` alongside the DLT
+consumer group lag and the oldest posted transfer age. A rise in
+`ledger_settlement_dlt_recovery_failures_total` means the handler refused to
+acknowledge or republish a failed DLT record. Restore database connectivity or
+resolve the underlying processing error first; don't reset offsets to hide the
+backlog. An invalid envelope that was deliberately inspected and skipped
+increments the separate invalid-record counter. Kafka retention still bounds
+how long records remain available; monitor lag and retention accordingly.
+
+A gateway reference that is missing, blank, too long for durable storage, or
+contains a NUL is treated as an unsuccessful attempt and retried. This is not
+evidence that an external settlement did not happen. A production gateway
+must use a stable idempotency identity and be reconciled independently.
