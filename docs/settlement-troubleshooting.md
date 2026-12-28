@@ -94,6 +94,14 @@ separately for debit and credit invariants.
 
 ## Avoid duplicate payments
 
+If a repeated idempotency key returns an internal error, distinguish an
+unavailable application from an incomplete stored response. The latter is
+an integrity issue: keep the key and original request, compare the durable
+transfer and ledger records, and investigate the stored response without
+logging its contents. A new key is a new operation, not a repair of the
+original response. A role change can prevent a formerly authorized replay;
+only a currently authorized caller can retrieve the relevant transfer.
+
 - If the original HTTP outcome is unclear, retry the exact same body and `Idempotency-Key` under the original caller. Do not use a new key just because settlement is slow.
 - The ledger audit checks accounting invariants. A clean audit does not imply that downstream settlement has succeeded.
 - The settlement consumer deduplicates successful deliveries by the event ID in the payload. A dead-letter record without a usable envelope is retained for inspection and cannot reliably identify a transfer to update.
