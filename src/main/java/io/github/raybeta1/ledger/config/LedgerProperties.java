@@ -48,8 +48,10 @@ public record LedgerProperties(
                          @DefaultValue("200") int batchSize,
                          @DefaultValue("true") boolean relayEnabled) {
         public Outbox {
-            if (topic == null || topic.isBlank()) {
-                throw new IllegalArgumentException("ledger.outbox.topic must not be blank");
+            // Kafka limits topic names to 249 characters, including our DLT suffix.
+            if (topic == null || !topic.matches("[a-zA-Z0-9._-]{1,245}")
+                    || ".".equals(topic) || "..".equals(topic)) {
+                throw new IllegalArgumentException("ledger.outbox.topic must be a valid Kafka topic with room for .DLT");
             }
             if (batchSize < 1) {
                 throw new IllegalArgumentException("ledger.outbox.batch-size must be positive");
