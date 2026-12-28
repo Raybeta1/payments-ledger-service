@@ -52,7 +52,7 @@ public class IdempotencyService {
                 "insert into idempotency_keys (principal, idem_key, request_hash) values (?, ?, ?) on conflict do nothing",
                 principal, key, hash);
         if (claimed == 0) {
-            return replay(principal, key, hash, responseType);
+            return replay(principal, key, hash, status, responseType);
         }
         T response = action.get();
         jdbc.update("update idempotency_keys set status_code = ?, response_body = ? where principal = ? and idem_key = ?",
@@ -60,20 +60,29 @@ public class IdempotencyService {
         return new IdempotentResult<>(status, response, false);
     }
 
-    private <T> IdempotentResult<T> replay(String principal, String key, String hash, Class<T> type) {
+    private <T> IdempotentResult<T> replay(String principal, String key, String hash, int expectedStatus, Class<T> type) {
         return jdbc.queryForObject(
                 "select request_hash, status_code, response_body from idempotency_keys where principal = ? and idem_key = ?",
                 (rs, n) -> {
                     if (!rs.getString("request_hash").equals(hash)) {
                         throw new IdempotencyKeyReusedException(key);
                     }
+                    int status = rs.getInt("status_code");
+                    String body = rs.getString("response_body");
+                    if (status != expectedStatus || body == null || body.isBlank()) {
+                        throw new IllegalStateException("incomplete or invalid stored idempotency response");
+                    }
                     try {
-                        var result = new IdempotentResult<>(rs.getInt("status_code"),
-                                mapper.readValue(rs.getString("response_body"), type), true);
+                        T decoded = mapper.readValue(body, type);
+                        if (decoded == null) {
+                            throw new IllegalStateException("null stored idempotency response");
+                        }
+                        var result = new IdempotentResult<>(status, decoded, true);
                         replays.increment();
                         return result;
                     } catch (JsonProcessingException e) {
-                        throw new IllegalStateException("corrupt stored response for key " + key, e);
+                        // Stored response and client key can contain sensitive identifiers.
+                        throw new IllegalStateException("corrupt stored idempotency response");
                     }
                 },
                 principal, key);

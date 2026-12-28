@@ -73,6 +73,40 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void incompleteStoredResponseFailsClosedWithoutPostingAgain() {
+        String user = uniqueUser("corrupt-response");
+        String t = token(user);
+        UUID from = openAccount(t), to = openAccount(t);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+        var original = transfer(t, key, from, to, 20);
+        assertThat(original.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        String body = jdbc.queryForObject(
+                "select response_body from idempotency_keys where principal = ? and idem_key = ?",
+                String.class, user, key);
+        try {
+            for (String corrupt : java.util.Arrays.asList(null, "", "null", "{")) {
+                jdbc.update("update idempotency_keys set response_body = ? where principal = ? and idem_key = ?",
+                        corrupt, user, key);
+                assertThat(transfer(t, key, from, to, 20).getStatusCode())
+                        .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                assertThat(balance(from)).isEqualTo(80);
+                assertThat(balance(to)).isEqualTo(20);
+            }
+            jdbc.update("update idempotency_keys set response_body = ?, status_code = 200 where principal = ? and idem_key = ?",
+                    body, user, key);
+            assertThat(transfer(t, key, from, to, 20).getStatusCode())
+                    .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        } finally {
+            jdbc.update("update idempotency_keys set response_body = ?, status_code = 201 where principal = ? and idem_key = ?",
+                    body, user, key);
+        }
+        var replay = transfer(t, key, from, to, 20);
+        assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(replay.getBody().get("id")).isEqualTo(original.getBody().get("id"));
+    }
+
+    @Test
     void keysAreScopedPerCaller() {
         String alice = token(uniqueUser("alice")), bob = token(uniqueUser("bob"));
         UUID a1 = openAccount(alice), a2 = openAccount(alice), b1 = openAccount(bob), b2 = openAccount(bob);
