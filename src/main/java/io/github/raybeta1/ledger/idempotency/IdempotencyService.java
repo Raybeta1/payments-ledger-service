@@ -2,6 +2,7 @@ package io.github.raybeta1.ledger.idempotency;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import io.github.raybeta1.ledger.web.BadRequestException;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -77,7 +78,11 @@ public class IdempotencyService {
                         throw new IllegalStateException("incomplete or invalid stored idempotency response");
                     }
                     try {
-                        T decoded = mapper.readValue(body, type);
+                        T decoded = mapper.readerFor(type)
+                                .with(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+                                .with(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                                .with(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
+                                .readValue(body);
                         if (decoded == null) {
                             throw new IllegalStateException("null stored idempotency response");
                         }

@@ -85,7 +85,7 @@ class IdempotencyTest extends IntegrationTest {
                 "select response_body from idempotency_keys where principal = ? and idem_key = ?",
                 String.class, user, key);
         try {
-            for (String corrupt : java.util.Arrays.asList(null, "", "null", "{")) {
+            for (String corrupt : java.util.Arrays.asList(null, "", "null", "{", "{}")) {
                 jdbc.update("update idempotency_keys set response_body = ? where principal = ? and idem_key = ?",
                         corrupt, user, key);
                 assertThat(transfer(t, key, from, to, 20).getStatusCode())
