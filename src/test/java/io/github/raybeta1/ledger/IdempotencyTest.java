@@ -59,6 +59,22 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void losingAdminRoleDoesNotPreventReplayOfAnOwnedTransfer() {
+        String name = uniqueUser("owned-replay");
+        String admin = token(name, "ADMIN"), user = token(name, "USER");
+        UUID from = openAccount(user), to = openAccount(user);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+        var first = transfer(admin, key, from, to, 20);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        var replay = transfer(user, key, from, to, 20);
+        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(replay.getBody().get("id")).isEqualTo(first.getBody().get("id"));
+        assertThat(balance(from)).isEqualTo(80);
+    }
+
+    @Test
     void sameKeyWithDifferentBodyIsRejected() {
         String t = token(uniqueUser("idem"));
         UUID from = openAccount(t), to = openAccount(t);
