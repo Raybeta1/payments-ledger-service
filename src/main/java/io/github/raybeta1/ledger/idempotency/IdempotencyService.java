@@ -55,8 +55,12 @@ public class IdempotencyService {
             return replay(principal, key, hash, status, responseType);
         }
         T response = action.get();
-        jdbc.update("update idempotency_keys set status_code = ?, response_body = ? where principal = ? and idem_key = ?",
+        int stored = jdbc.update(
+                "update idempotency_keys set status_code = ?, response_body = ? where principal = ? and idem_key = ?",
                 status, toJson(response), principal, key);
+        if (stored != 1) {
+            throw new IllegalStateException("could not store the idempotent response");
+        }
         return new IdempotentResult<>(status, response, false);
     }
 
