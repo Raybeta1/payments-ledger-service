@@ -145,6 +145,22 @@ class SettlementTest extends IntegrationTest {
     }
 
     @Test
+    void blankGatewayReferenceRollsBackDeduplicationSoNextDeliveryCanSettle() {
+        UUID[] p = fundedPair(10_000);
+        UUID id = post(p[0], p[1], ControllableSettlementGateway.EMPTY_REFERENCE_AMOUNT);
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
+        assertThat(gateway.attempts.get(id).get()).isEqualTo(2);
+        assertThat(settlementCount(id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select external_ref from settlements where transfer_id = ?", String.class, id))
+                .isEqualTo("test_" + id);
+        UUID event = jdbc.queryForObject("select id from outbox_events where aggregate_id = ?", UUID.class, id);
+        assertThat(jdbc.queryForObject("select count(*) from processed_events where event_id = ?", Long.class, event))
+                .isEqualTo(1);
+        assertThat(balance(p[0])).isEqualTo(10_000 - ControllableSettlementGateway.EMPTY_REFERENCE_AMOUNT);
+        assertThat(balance(p[1])).isEqualTo(ControllableSettlementGateway.EMPTY_REFERENCE_AMOUNT);
+    }
+
+    @Test
     void transientRetryExhaustionFailsSettlementWithoutReversingTheLedger() {
         UUID[] p = fundedPair(10_000);
         UUID id = post(p[0], p[1], ControllableSettlementGateway.TIMEOUT_AMOUNT);

@@ -21,6 +21,8 @@ public class ControllableSettlementGateway implements SettlementGateway {
     public static final long FLAKY_AMOUNT = 5_031;
     /** Transfers of this amount exhaust their transient retries. */
     public static final long TIMEOUT_AMOUNT = 6_113;
+    /** First response has no usable reference; a retry returns a valid one. */
+    public static final long EMPTY_REFERENCE_AMOUNT = 6_127;
 
     public final Map<UUID, AtomicInteger> attempts = new ConcurrentHashMap<>();
     public volatile long delayMillis;
@@ -33,6 +35,9 @@ public class ControllableSettlementGateway implements SettlementGateway {
         }
         if (e.amount() == TIMEOUT_AMOUNT || (e.amount() == FLAKY_AMOUNT && attempt <= 2)) {
             throw new TransientSettlementException("gateway timeout (attempt " + attempt + ")");
+        }
+        if (e.amount() == EMPTY_REFERENCE_AMOUNT && attempt == 1) {
+            return "";
         }
         if (delayMillis > 0) {
             try {
