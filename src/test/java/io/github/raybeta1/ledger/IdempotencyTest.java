@@ -39,6 +39,26 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void replayCannotBypassCurrentSourceAccountAuthorization() {
+        String name = uniqueUser("role-change");
+        String admin = token(name, "ADMIN"), downgraded = token(name, "USER");
+        String customer = token(uniqueUser("customer"));
+        UUID from = openAccount(customer), to = openAccount(customer);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+
+        var first = transfer(admin, key, from, to, 20);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(transfer(downgraded, key, from, to, 20).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var replay = transfer(admin, key, from, to, 20);
+        assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(replay.getBody().get("id")).isEqualTo(first.getBody().get("id"));
+        assertThat(balance(from)).isEqualTo(80);
+        assertThat(balance(to)).isEqualTo(20);
+    }
+
+    @Test
     void sameKeyWithDifferentBodyIsRejected() {
         String t = token(uniqueUser("idem"));
         UUID from = openAccount(t), to = openAccount(t);
