@@ -53,6 +53,27 @@ class SettlementServiceTest {
     }
 
     @Test
+    void unusableGatewayReferenceCannotMarkTransferSettled() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            var event = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "USD");
+            when(jdbc.update(anyString(), eq(SettlementService.CONSUMER), eq(event.eventId()))).thenReturn(1);
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            when(records.findByTransferId(transfer.getId())).thenReturn(Optional.empty());
+            for (String bad : java.util.Arrays.asList(null, " ", "x".repeat(65), "a" + (char) 0)) {
+                when(gateway.settle(event)).thenReturn(bad);
+                assertThatThrownBy(() -> service.settle(event)).isInstanceOf(TransientSettlementException.class)
+                        .hasMessageContaining("unusable settlement reference");
+                assertThat(transfer.getStatus()).isEqualTo(TransferStatus.POSTED);
+            }
+            assertThat(meters.get("ledger.settlement.settled").counter().count()).isZero();
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
     void mismatchedDeadLetterCannotMarkAnOtherwiseHealthyTransferFailed() {
         var meters = new SimpleMeterRegistry();
         try {

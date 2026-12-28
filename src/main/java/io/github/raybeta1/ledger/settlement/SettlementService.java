@@ -66,6 +66,10 @@ public class SettlementService {
             return false;
         }
         String ref = gateway.settle(event);
+        if (ref == null || ref.isBlank() || ref.length() > 64 || ref.indexOf(0) >= 0) {
+            // Do not turn an unusable external result into a successful local settlement.
+            throw new TransientSettlementException("gateway returned an unusable settlement reference");
+        }
         Instant now = Instant.now();
         t.markSettled(now);
         settlements.save(new Settlement(UUID.randomUUID(), t.getId(), ref, now));
