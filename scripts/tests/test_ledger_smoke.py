@@ -107,8 +107,11 @@ class LedgerSmokeTest(unittest.TestCase):
             sleep.chmod(0o700)
             env = dict(os.environ, PATH=f"{base}:{os.environ['PATH']}",
                        SMOKE_SCENARIO=scenario, SMOKE_STATE=directory)
+            # The stub launches a Python process per request. A slow CI runner
+            # can take more than 15 seconds for the 30-attempt polling fixture.
+            # Keep the harness bounded; the test asserts the exact retry count.
             result = subprocess.run(["bash", str(SMOKE), *options], env=env, text=True,
-                                    capture_output=True, timeout=15)
+                                    capture_output=True, timeout=45)
             return result, (base / "requests").read_text().splitlines()
 
     def test_healthy_replay_and_postings(self):
