@@ -60,11 +60,12 @@ public class SettlementService {
         Transfer t = transfers.findByIdForUpdate(event.transferId())
                 .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
         requireMatchingPosting(t, event);
-        if (t.getStatus() != TransferStatus.POSTED || settlements.findByTransferId(t.getId()).isPresent()) {
+        if (t.getStatus() != TransferStatus.POSTED) {
             // A different event ID can still refer to a transfer that is already terminal.
             duplicates.increment();
             return false;
         }
+        requireNoExistingSettlement(t);
         String ref = gateway.settle(event);
         if (ref == null || ref.isBlank() || ref.length() > 64 || ref.indexOf(0) >= 0) {
             // Do not turn an unusable external result into a successful local settlement.
@@ -90,12 +91,23 @@ public class SettlementService {
         }
     }
 
+    private void requireNoExistingSettlement(Transfer t) {
+        if (settlements.findByTransferId(t.getId()).isPresent()) {
+            // A POSTED transfer with a settlement row is inconsistent, not a
+            // healthy duplicate. Do not call the gateway or mark it failed.
+            throw new PermanentSettlementException("pending transfer has an existing settlement " + t.getId());
+        }
+    }
+
     /** Called for events that landed in the dead-letter topic. */
     @Transactional
     public void markFailed(TransferPostedEvent event) {
         Transfer t = transfers.findByIdForUpdate(event.transferId())
                 .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
         requireMatchingPosting(t, event);
+        if (t.getStatus() == TransferStatus.POSTED) {
+            requireNoExistingSettlement(t);
+        }
         if (t.markSettlementFailed()) {
             CommitCounters.incrementAfterCommit(failed);
             log.warn("transfer {} marked SETTLEMENT_FAILED", event.transferId());

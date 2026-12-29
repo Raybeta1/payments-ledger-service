@@ -3,6 +3,10 @@ package io.github.raybeta1.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.raybeta1.ledger.web.OutboxAuditController;
+import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import io.github.raybeta1.ledger.transfer.TransferKind;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class OutboxAuditTest extends IntegrationTest {
     @Autowired OutboxAuditController audit;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired ObjectMapper mapper;
 
     @Test
     void reportsOnlyTransferPostedBacklogAndIgnoresPublishedAge() {
@@ -64,12 +69,91 @@ class OutboxAuditTest extends IntegrationTest {
             tx.setRollbackOnly();
             var before = audit.verify();
             assertThat(before.recordsConsistent()).isTrue();
-            insert(transferFixture(from, to, "TRANSFER"), "Transfer", "TransferPosted", 30, false);
-            insert(transferFixture(from, to, "DEPOSIT"), "Transfer", "TransferPosted", 30, true);
+            insertMatching(transferFixture(from, to, "TRANSFER"), from, to, TransferKind.TRANSFER, false);
+            insertMatching(transferFixture(from, to, "DEPOSIT"), from, to, TransferKind.DEPOSIT, true);
             var report = audit.verify();
             assertThat(report.recordsConsistent()).isTrue();
             assertThat(report.pending()).isEqualTo(before.pending() + 1);
             assertThat(report.published()).isEqualTo(before.published() + 1);
+        });
+    }
+
+    @Test
+    void malformedOrIncompletePayloadIsReportedWithoutBreakingTheAudit() {
+        String owner = token(uniqueUser("outbox-malformed"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID transfer = transferFixture(from, to, "TRANSFER");
+            insertMatching(transfer, from, to, TransferKind.TRANSFER, false);
+            for (String malformed : java.util.List.of("{", "null", "{}", "[]")) {
+                jdbc.update("update outbox_events set payload = ? where aggregate_id = ?", malformed, transfer);
+                var report = audit.verify();
+                assertThat(report.payloadMismatches()).isEqualTo(before.payloadMismatches() + 1);
+                assertThat(report.recordsConsistent()).isFalse();
+                assertThat(report.missingTransfers()).isEqualTo(before.missingTransfers());
+                assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?",
+                        String.class, transfer)).isEqualTo(malformed);
+            }
+        });
+    }
+
+    @Test
+    void aDuplicateEnvelopeWithInvalidPayloadCountsAsOneBadRowNotOneBadTransferPerField() {
+        String owner = token(uniqueUser("outbox-bad-duplicate"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID transfer = transferFixture(from, to, "TRANSFER");
+            insertMatching(transfer, from, to, TransferKind.TRANSFER, false);
+            insert(transfer, "Transfer", "TransferPosted", 30, true);
+            insert(transfer, "Transfer", "TransferPosted", 30, true);
+            insert(UUID.randomUUID(), "Transfer", "TransferPosted", 30, true);
+            var report = audit.verify();
+            assertThat(report.duplicateTransfers()).isEqualTo(before.duplicateTransfers() + 1);
+            assertThat(report.payloadMismatches()).isEqualTo(before.payloadMismatches() + 2);
+            assertThat(report.orphanEvents()).isEqualTo(before.orphanEvents() + 1);
+            assertThat(report.recordsConsistent()).isFalse();
+        });
+    }
+
+    @Test
+    void detectsWellFormedPayloadWithWrongIdentityOrPostingDetails() {
+        String owner = token(uniqueUser("outbox-mismatch"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID transfer = transferFixture(from, to, "TRANSFER");
+            insertMatching(transfer, from, to, TransferKind.TRANSFER, true);
+            String original = jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?",
+                    String.class, transfer);
+            UUID eventId = jdbc.queryForObject("select id from outbox_events where aggregate_id = ?",
+                    UUID.class, transfer);
+            var substitutions = java.util.Map.of(
+                    "eventId", UUID.randomUUID().toString(),
+                    "transferId", UUID.randomUUID().toString(),
+                    "fromAccountId", to.toString(),
+                    "toAccountId", from.toString(),
+                    "kind", "DEPOSIT",
+                    "currency", "EUR");
+            substitutions.forEach((field, value) -> {
+                jdbc.update("""
+                        update outbox_events set payload =
+                            jsonb_set(cast(? as jsonb), array[?]::text[], to_jsonb(cast(? as text)))::text
+                        where id = ?
+                        """, original, field, value, eventId);
+                assertThat(audit.verify().payloadMismatches()).isEqualTo(before.payloadMismatches() + 1);
+            });
+            jdbc.update("""
+                    update outbox_events set payload = jsonb_set(cast(? as jsonb), '{amount}', '2')::text
+                    where id = ?
+                    """, original, eventId);
+            assertThat(audit.verify().payloadMismatches()).isEqualTo(before.payloadMismatches() + 1);
+            jdbc.update("update outbox_events set payload = ? where id = ?", original, eventId);
+            assertThat(audit.verify().recordsConsistent()).isTrue();
         });
     }
 
@@ -83,7 +167,7 @@ class OutboxAuditTest extends IntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().keySet()).containsExactlyInAnyOrder(
                 "pending", "published", "oldestPendingAgeSeconds", "missingTransfers", "duplicateTransfers",
-                "orphanEvents", "recordsConsistent");
+                "orphanEvents", "payloadMismatches", "recordsConsistent");
         assertThat(response.getBody().get("recordsConsistent")).isEqualTo(true);
     }
 
@@ -102,6 +186,23 @@ class OutboxAuditTest extends IntegrationTest {
         var after = audit.verify();
         assertThat(after.pending() + after.published()).isEqualTo(before.pending() + before.published() + 2);
         assertThat(after.recordsConsistent()).isTrue();
+    }
+
+    private void insertMatching(UUID transfer, UUID from, UUID to, TransferKind kind, boolean published) {
+        UUID eventId = UUID.randomUUID();
+        var event = new TransferPostedEvent(eventId, transfer, kind, from, to, 1, "USD", Instant.EPOCH);
+        String payload;
+        try {
+            payload = mapper.writeValueAsString(event);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new AssertionError(e);
+        }
+        jdbc.update("""
+                insert into outbox_events
+                    (id, aggregate_type, aggregate_id, event_type, payload, created_at, published_at)
+                values (?, 'Transfer', ?, 'TransferPosted', ?, statement_timestamp(),
+                        case when ? then statement_timestamp() else null end)
+                """, eventId, transfer, payload, published);
     }
 
     private UUID transferFixture(UUID from, UUID to, String kind) {

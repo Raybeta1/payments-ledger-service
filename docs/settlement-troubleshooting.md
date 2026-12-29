@@ -45,14 +45,19 @@ snapshot, independent of process-local counters. Check `pending`, `published`,
 and `oldestPendingAgeSeconds` for publication lag. The record reconciliation
 counts transfers lacking an envelope (`missingTransfers`), transfers with
 multiple envelopes (`duplicateTransfers`, counted once per transfer), and
-envelope rows with no matching transfer (`orphanEvents`).
-`recordsConsistent` is true when all three discrepancy counts are zero,
+envelope rows with no matching transfer (`orphanEvents`), and matched envelope
+rows with invalid JSON or posting data that disagrees with their retained event
+ID or transfer (`payloadMismatches`). An orphan is already counted separately,
+so only envelopes with a corresponding transfer are included in the payload
+mismatch count. A discrepancy in several payload fields counts as one row.
+`recordsConsistent` is true when all four discrepancy counts are zero,
 including while an envelope is awaiting publication.
 
 A repeated Kafka delivery of the same envelope is not a duplicate database
 row. A published row does not establish that a consumer has processed the
-event. This check assumes the current no-retention-deletion model, does not
-inspect payloads or broker contents, and never repairs or republishes rows.
+event. This check assumes the current no-retention-deletion model, checks retained payload identity and financial fields but does not inspect broker
+contents, contact an external gateway, or repair or republish rows. The timestamp
+is required but not compared across Java and PostgreSQL timestamp precisions.
 Investigate discrepancies before attempting any manual recovery. It is an
 on-demand administrative scan, not a high-frequency health probe.
 
@@ -116,7 +121,12 @@ backlog, or a transfer already in a terminal state. When the broker returns,
 outbox publication and consumer catch-up are automatic. Compare the trend in
 the pending count and the live transfer state before intervening.
 
-A DLT delivery can mark a still-posted transfer failed. It does not reverse
+A DLT delivery can mark a still-posted transfer failed if it has no existing
+settlement row. A pending transfer with a settlement row is an inconsistent
+record, not a healthy duplicate or a safe failure transition. Both consumers
+leave it unchanged for investigation; the invalid DLT metric and
+`unexpectedRecords` settlement audit field help identify it.
+Settlement failure does not reverse
 its debit and credit. A later event for an already terminal transfer is
 not a recovery mechanism, even with a fresh event ID. Investigate the cause
 and reconcile external settlement separately; do not create a replacement

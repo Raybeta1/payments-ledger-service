@@ -82,7 +82,10 @@ elif path == "/api/admin/ledger/verify":
 elif path == "/api/admin/ledger/outbox":
     result = {"recordsConsistent": scenario != "bad-outbox-audit",
               "pending": 1 if scenario != "empty-outbox-audit" else 0,
-              "published": 1 if scenario != "empty-outbox-audit" else 0}
+              "published": 1 if scenario != "empty-outbox-audit" else 0,
+              "payloadMismatches": 1 if scenario == "corrupt-outbox-payload" else 0}
+    if scenario == "missing-outbox-payload-count":
+        del result["payloadMismatches"]
 elif path == "/api/admin/ledger/settlements":
     result = {"recordsConsistent": scenario != "bad-settlement-audit",
               "settled": 0 if scenario == "empty-settlement-audit" else 1}
@@ -104,8 +107,11 @@ class LedgerSmokeTest(unittest.TestCase):
             sleep.chmod(0o700)
             env = dict(os.environ, PATH=f"{base}:{os.environ['PATH']}",
                        SMOKE_SCENARIO=scenario, SMOKE_STATE=directory)
+            # The stub launches a Python process per request. A slow CI runner
+            # can take more than 15 seconds for the 30-attempt polling fixture.
+            # Keep the harness bounded; the test asserts the exact retry count.
             result = subprocess.run(["bash", str(SMOKE), *options], env=env, text=True,
-                                    capture_output=True, timeout=15)
+                                    capture_output=True, timeout=45)
             return result, (base / "requests").read_text().splitlines()
 
     def test_healthy_replay_and_postings(self):
@@ -181,7 +187,7 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertNotIn("/api/admin/ledger/verify", requests)
 
     def test_outbox_audit_prevents_false_success_before_waiting_for_settlement(self):
-        for scenario in ("bad-outbox-audit", "empty-outbox-audit"):
+        for scenario in ("bad-outbox-audit", "empty-outbox-audit", "corrupt-outbox-payload", "missing-outbox-payload-count"):
             with self.subTest(scenario=scenario):
                 result, requests = self.run_smoke(scenario, "--wait-settlement")
                 self.assertNotEqual(result.returncode, 0)

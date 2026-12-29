@@ -103,6 +103,29 @@ class SettlementServiceTest {
         }
     }
 
+    @Test
+    void pendingTransferWithExistingSettlementIsNotSilentlyAcknowledgedOrFailed() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            var event = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "USD");
+            when(jdbc.update(anyString(), eq(SettlementService.CONSUMER), eq(event.eventId()))).thenReturn(1);
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            when(records.findByTransferId(transfer.getId())).thenReturn(Optional.of(
+                    new Settlement(UUID.randomUUID(), transfer.getId(), "existing", Instant.EPOCH)));
+            assertThatThrownBy(() -> service.settle(event)).isInstanceOf(PermanentSettlementException.class)
+                    .hasMessageContaining("existing settlement");
+            assertThatThrownBy(() -> service.markFailed(event)).isInstanceOf(PermanentSettlementException.class)
+                    .hasMessageContaining("existing settlement");
+            assertThat(transfer.getStatus()).isEqualTo(TransferStatus.POSTED);
+            assertThat(meters.get("ledger.settlement.duplicates").counter().count()).isZero();
+            assertThat(meters.get("ledger.settlement.failed").counter().count()).isZero();
+            verifyNoInteractions(gateway);
+        } finally {
+            meters.close();
+        }
+    }
+
     private TransferPostedEvent event(TransferKind kind, UUID from, UUID to, long amount, String currency) {
         return new TransferPostedEvent(UUID.randomUUID(), transfer.getId(), kind, from, to, amount, currency,
                 Instant.EPOCH);
