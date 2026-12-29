@@ -100,6 +100,26 @@ class OutboxAuditTest extends IntegrationTest {
     }
 
     @Test
+    void aDuplicateEnvelopeWithInvalidPayloadCountsAsOneBadRowNotOneBadTransferPerField() {
+        String owner = token(uniqueUser("outbox-bad-duplicate"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID transfer = transferFixture(from, to, "TRANSFER");
+            insertMatching(transfer, from, to, TransferKind.TRANSFER, false);
+            insert(transfer, "Transfer", "TransferPosted", 30, true);
+            insert(transfer, "Transfer", "TransferPosted", 30, true);
+            insert(UUID.randomUUID(), "Transfer", "TransferPosted", 30, true);
+            var report = audit.verify();
+            assertThat(report.duplicateTransfers()).isEqualTo(before.duplicateTransfers() + 1);
+            assertThat(report.payloadMismatches()).isEqualTo(before.payloadMismatches() + 2);
+            assertThat(report.orphanEvents()).isEqualTo(before.orphanEvents() + 1);
+            assertThat(report.recordsConsistent()).isFalse();
+        });
+    }
+
+    @Test
     void detectsWellFormedPayloadWithWrongIdentityOrPostingDetails() {
         String owner = token(uniqueUser("outbox-mismatch"));
         UUID from = openAccount(owner), to = openAccount(owner);
