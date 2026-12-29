@@ -121,7 +121,12 @@ backlog, or a transfer already in a terminal state. When the broker returns,
 outbox publication and consumer catch-up are automatic. Compare the trend in
 the pending count and the live transfer state before intervening.
 
-A DLT delivery can mark a still-posted transfer failed. It does not reverse
+A DLT delivery can mark a still-posted transfer failed if it has no existing
+settlement row. A pending transfer with a settlement row is an inconsistent
+record, not a healthy duplicate or a safe failure transition. Both consumers
+leave it unchanged for investigation; the invalid DLT metric and
+`unexpectedRecords` settlement audit field help identify it.
+Settlement failure does not reverse
 its debit and credit. A later event for an already terminal transfer is
 not a recovery mechanism, even with a fresh event ID. Investigate the cause
 and reconcile external settlement separately; do not create a replacement
