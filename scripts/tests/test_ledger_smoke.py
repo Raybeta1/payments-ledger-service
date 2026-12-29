@@ -82,7 +82,10 @@ elif path == "/api/admin/ledger/verify":
 elif path == "/api/admin/ledger/outbox":
     result = {"recordsConsistent": scenario != "bad-outbox-audit",
               "pending": 1 if scenario != "empty-outbox-audit" else 0,
-              "published": 1 if scenario != "empty-outbox-audit" else 0}
+              "published": 1 if scenario != "empty-outbox-audit" else 0,
+              "payloadMismatches": 1 if scenario == "corrupt-outbox-payload" else 0}
+    if scenario == "missing-outbox-payload-count":
+        del result["payloadMismatches"]
 elif path == "/api/admin/ledger/settlements":
     result = {"recordsConsistent": scenario != "bad-settlement-audit",
               "settled": 0 if scenario == "empty-settlement-audit" else 1}
@@ -181,7 +184,7 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertNotIn("/api/admin/ledger/verify", requests)
 
     def test_outbox_audit_prevents_false_success_before_waiting_for_settlement(self):
-        for scenario in ("bad-outbox-audit", "empty-outbox-audit"):
+        for scenario in ("bad-outbox-audit", "empty-outbox-audit", "corrupt-outbox-payload", "missing-outbox-payload-count"):
             with self.subTest(scenario=scenario):
                 result, requests = self.run_smoke(scenario, "--wait-settlement")
                 self.assertNotEqual(result.returncode, 0)

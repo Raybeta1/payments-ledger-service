@@ -131,6 +131,7 @@ fi
 if ! request "$base/api/admin/ledger/outbox" -H "Authorization: Bearer $admin_token" \
   | jq -e '.recordsConsistent == true and
         (.pending | numbers) >= 0 and (.published | numbers) >= 0
+        and .payloadMismatches == 0
         and (.pending + .published) >= 2' >/dev/null; then
   printf 'Outbox record audit failed. Inspect /api/admin/ledger/outbox locally.\n' >&2
   exit 1
