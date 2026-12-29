@@ -79,6 +79,27 @@ class OutboxAuditTest extends IntegrationTest {
     }
 
     @Test
+    void malformedOrIncompletePayloadIsReportedWithoutBreakingTheAudit() {
+        String owner = token(uniqueUser("outbox-malformed"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID transfer = transferFixture(from, to, "TRANSFER");
+            insertMatching(transfer, from, to, TransferKind.TRANSFER, false);
+            for (String malformed : java.util.List.of("{", "null", "{}", "[]")) {
+                jdbc.update("update outbox_events set payload = ? where aggregate_id = ?", malformed, transfer);
+                var report = audit.verify();
+                assertThat(report.payloadMismatches()).isEqualTo(before.payloadMismatches() + 1);
+                assertThat(report.recordsConsistent()).isFalse();
+                assertThat(report.missingTransfers()).isEqualTo(before.missingTransfers());
+                assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?",
+                        String.class, transfer)).isEqualTo(malformed);
+            }
+        });
+    }
+
+    @Test
     void aggregateOutboxReportIsAdministratorOnlyAndDoesNotExposePayloads() {
         String path = "/api/admin/ledger/outbox";
         assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
