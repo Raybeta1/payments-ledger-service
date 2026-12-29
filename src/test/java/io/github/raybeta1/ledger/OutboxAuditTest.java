@@ -100,6 +100,44 @@ class OutboxAuditTest extends IntegrationTest {
     }
 
     @Test
+    void detectsWellFormedPayloadWithWrongIdentityOrPostingDetails() {
+        String owner = token(uniqueUser("outbox-mismatch"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID transfer = transferFixture(from, to, "TRANSFER");
+            insertMatching(transfer, from, to, TransferKind.TRANSFER, true);
+            String original = jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?",
+                    String.class, transfer);
+            UUID eventId = jdbc.queryForObject("select id from outbox_events where aggregate_id = ?",
+                    UUID.class, transfer);
+            var substitutions = java.util.Map.of(
+                    "eventId", UUID.randomUUID().toString(),
+                    "transferId", UUID.randomUUID().toString(),
+                    "fromAccountId", to.toString(),
+                    "toAccountId", from.toString(),
+                    "kind", "DEPOSIT",
+                    "currency", "EUR");
+            substitutions.forEach((field, value) -> {
+                jdbc.update("""
+                        update outbox_events set payload =
+                            jsonb_set(cast(? as jsonb), array[?]::text[], to_jsonb(cast(? as text)))::text
+                        where id = ?
+                        """, original, field, value, eventId);
+                assertThat(audit.verify().payloadMismatches()).isEqualTo(before.payloadMismatches() + 1);
+            });
+            jdbc.update("""
+                    update outbox_events set payload = jsonb_set(cast(? as jsonb), '{amount}', '2')::text
+                    where id = ?
+                    """, original, eventId);
+            assertThat(audit.verify().payloadMismatches()).isEqualTo(before.payloadMismatches() + 1);
+            jdbc.update("update outbox_events set payload = ? where id = ?", original, eventId);
+            assertThat(audit.verify().recordsConsistent()).isTrue();
+        });
+    }
+
+    @Test
     void aggregateOutboxReportIsAdministratorOnlyAndDoesNotExposePayloads() {
         String path = "/api/admin/ledger/outbox";
         assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
