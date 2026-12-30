@@ -15,5 +15,14 @@ bucket denials, not Redis errors. The separate
 `ledger_ratelimit_unavailable_total` counts failed allowance checks under
 both availability policies; it does not include ordinary 429 responses. In a local Compose stack,
 `docker compose logs app redis` helps separate Redis connectivity problems from
-normal throttling. After restoring Redis, check an ordinary authenticated
+normal throttling. Application warnings give the failure class and configured
+policy without logging raw Redis command arguments or principal keys. After restoring Redis, check an ordinary authenticated
 request for `X-RateLimit-Remaining` before calling limiter recovery complete.
+
+A partially populated or malformed token-bucket hash is also an availability
+failure, not a fresh bucket. The script preserves its existing contents instead
+of granting a new burst. An invalid script reply is not reported as HTTP 429.
+Inspect the affected Redis state and operational configuration before repairing
+it; deleting bucket keys grants fresh allowance and should not be used as a
+routine recovery shortcut. The configured fail-open or fail-closed policy
+continues to apply to these failures.

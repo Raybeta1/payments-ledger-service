@@ -9,6 +9,7 @@ the destination account, not just the amount.
 |---|---|
 | Timeout or connection loss | Retry with the original caller, key and request. A missing response does not prove that nothing posted. |
 | HTTP 201 with `Idempotent-Replayed: true` | Reuse the returned transfer ID. This is the original response, not a new posting. |
+| Unexpected HTTP 500 | The outcome may be unknown. Retain the original key and payload, investigate if the error persists, and do not create a replacement payment merely to check the result. |
 | HTTP 409 concurrent update conflict | Back off and send the same request with the same key. |
 | HTTP 503 from a fail-closed rate limiter | The request did not reach the ledger. Back off, then retry with the same key and payload. |
 | HTTP 429 | Wait for `Retry-After` before trying the same request again. |

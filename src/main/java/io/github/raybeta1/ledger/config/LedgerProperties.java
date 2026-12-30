@@ -33,12 +33,19 @@ public record LedgerProperties(
                             @DefaultValue("100") double refillPerSecond,
                             @DefaultValue("true") boolean failOpen) {
         public RateLimit {
-            if (enabled && (capacity < 1 || !Double.isFinite(refillPerSecond) || refillPerSecond <= 0)) {
+            if (enabled) {
+                validateBucketParameters(capacity, refillPerSecond);
+            }
+        }
+
+        /** Shared by configuration binding and direct token-bucket callers. */
+        public static void validateBucketParameters(int capacity, double refillPerSecond) {
+            if (capacity < 1 || !Double.isFinite(refillPerSecond) || refillPerSecond <= 0) {
                 throw new IllegalArgumentException("enabled ledger.rate-limit requires positive capacity and refill rate");
             }
             // Redis Lua uses IEEE-754 doubles. Keep refill and expiry delays
             // (including the script's extra second) inside the exact integer range.
-            if (enabled && Math.ceil(capacity * 1000.0 / refillPerSecond) > 9_007_199_254_739_991.0) {
+            if (Math.ceil(capacity * 1000.0 / refillPerSecond) > 9_007_199_254_739_991.0) {
                 throw new IllegalArgumentException("ledger.rate-limit refill delay exceeds Redis integer precision");
             }
         }

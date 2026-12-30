@@ -5,6 +5,7 @@ import io.github.raybeta1.ledger.config.LedgerProperties;
 import io.github.raybeta1.ledger.ratelimit.RateLimitFilter;
 import io.github.raybeta1.ledger.ratelimit.RedisTokenBucket;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.servlet.DispatcherType;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.crypto.SecretKey;
@@ -44,6 +45,9 @@ public class SecurityConfig {
         http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
+                        // Allow the container's internal error dispatch to render the
+                        // original status. Direct requests to /error remain denied.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/token").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

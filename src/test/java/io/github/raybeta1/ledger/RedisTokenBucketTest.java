@@ -1,6 +1,7 @@
 package io.github.raybeta1.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.raybeta1.ledger.ratelimit.RedisTokenBucket;
 import java.util.UUID;
@@ -45,6 +46,85 @@ class RedisTokenBucketTest extends IntegrationTest {
             assertThat(redis.getExpire(redisKey, TimeUnit.MILLISECONDS)).isGreaterThan(3_500_000L);
             assertThat(redis.opsForHash().get(redisKey, "ts")).isEqualTo(Long.toString(future));
             assertThat(bucket.tryConsume(key, 10, 1, 1).remaining()).isZero();
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
+    void partiallyStoredBucketDoesNotRefillAsACompletelyNewBucket() {
+        String key = UUID.randomUUID().toString();
+        String redisKey = "ratelimit:" + key;
+        try {
+            redis.opsForHash().put(redisKey, "ts", Long.toString(System.currentTimeMillis()));
+            var stored = redis.opsForHash().entries(redisKey);
+            assertThatThrownBy(() -> bucket.tryConsume(key, 10, 1, 1))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(redis.opsForHash().entries(redisKey)).isEqualTo(stored);
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
+    void malformedBucketValuesAreNeverOverwrittenByAConsumptionAttempt() {
+        String key = UUID.randomUUID().toString();
+        String redisKey = "ratelimit:" + key;
+        try {
+            String now = Long.toString(System.currentTimeMillis());
+            var corrupt = java.util.List.of(
+                    java.util.Map.of("tokens", "not-a-number", "ts", now),
+                    java.util.Map.of("tokens", "-2", "ts", now),
+                    java.util.Map.of("tokens", "1", "ts", "invalid"),
+                    java.util.Map.of("tokens", "1", "ts", "1.5"),
+                    java.util.Map.of("unexpected", "data"));
+            for (var state : corrupt) {
+                redis.delete(redisKey);
+                redis.opsForHash().putAll(redisKey, state);
+                var stored = redis.opsForHash().entries(redisKey);
+                assertThatThrownBy(() -> bucket.tryConsume(key, 10, 1, 1))
+                        .isInstanceOf(org.springframework.dao.DataAccessException.class);
+                assertThat(redis.opsForHash().entries(redisKey)).isEqualTo(stored);
+            }
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
+    void repeatedReadsCannotRoundAnAlmostWholeTokenUpToSpendableCredit() {
+        String key = UUID.randomUUID().toString();
+        String redisKey = "ratelimit:" + key;
+        try {
+            // Keep the refill timestamp in the future to isolate serialization
+            // from actual elapsed time and exercise the same stored fraction twice.
+            redis.opsForHash().put(redisKey, "tokens", "0.9999999999999999");
+            redis.opsForHash().put(redisKey, "ts", Long.toString(System.currentTimeMillis() + 60_000));
+            for (int i = 0; i < 2; i++) {
+                var denied = bucket.tryConsume(key, 10, 1, 1);
+                assertThat(denied.allowed()).isFalse();
+                assertThat(denied.remaining()).isZero();
+            }
+            assertThat(Double.parseDouble((String) redis.opsForHash().get(redisKey, "tokens")))
+                    .isLessThan(1.0);
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
+    void aCorruptPrincipalBucketUsesTheConfiguredFailOpenPolicyWithoutAFalseAllowanceHeader() {
+        String principal = uniqueUser("corrupt-bucket");
+        String redisKey = "ratelimit:user:" + principal;
+        try {
+            redis.opsForHash().put(redisKey, "ts", Long.toString(System.currentTimeMillis()));
+            var stored = redis.opsForHash().entries(redisKey);
+            var response = http.exchange("/api/accounts", org.springframework.http.HttpMethod.GET,
+                    new org.springframework.http.HttpEntity<>(headers(token(principal))), String.class);
+            assertThat(response.getStatusCode()).isEqualTo(org.springframework.http.HttpStatus.OK);
+            assertThat(response.getHeaders().getFirst("X-RateLimit-Remaining")).isNull();
+            assertThat(response.getHeaders().getFirst("Retry-After")).isNull();
+            assertThat(redis.opsForHash().entries(redisKey)).isEqualTo(stored);
         } finally {
             redis.delete(redisKey);
         }
