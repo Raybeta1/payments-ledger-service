@@ -9,6 +9,19 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 class RedisTokenBucketRequestTest {
     @Test
+    void directCallCannotSendInvalidRefillParametersToRedis() {
+        var redis = mock(StringRedisTemplate.class);
+        var bucket = new RedisTokenBucket(redis);
+        for (double rate : new double[] {0, -1, Double.NaN, Double.POSITIVE_INFINITY, Double.MIN_VALUE}) {
+            assertThatThrownBy(() -> bucket.tryConsume("test", 10, rate, 1))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> bucket.tryConsume("test", 0, 1, 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(redis);
+    }
+
+    @Test
     void invalidConsumptionDoesNotMutateRedisOrCreditTokens() {
         var redis = mock(StringRedisTemplate.class);
         var bucket = new RedisTokenBucket(redis);

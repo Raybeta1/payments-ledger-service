@@ -1,5 +1,6 @@
 package io.github.raybeta1.ledger.ratelimit;
 
+import io.github.raybeta1.ledger.config.LedgerProperties;
 import java.util.List;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -27,6 +28,7 @@ public class RedisTokenBucket {
     }
 
     public Decision tryConsume(String bucket, int capacity, double refillPerSecond, int tokens) {
+        LedgerProperties.RateLimit.validateBucketParameters(capacity, refillPerSecond);
         if (tokens < 1 || tokens > capacity) {
             throw new IllegalArgumentException("requested tokens must be between 1 and bucket capacity");
         }
