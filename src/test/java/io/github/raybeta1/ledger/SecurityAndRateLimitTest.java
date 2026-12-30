@@ -85,6 +85,34 @@ class SecurityAndRateLimitTest extends IntegrationTest {
     }
 
     @Test
+    void unexpectedPersistenceFailureReturnsServerErrorWithoutExposingInternalDetails() {
+        String owner = token(uniqueUser("error-owner"));
+        UUID from = openAccount(owner), to = openAccount(owner), transferId = UUID.randomUUID();
+        // The schema permits unknown statuses so the admin audit can report them.
+        // Reading such a transfer through JPA fails to map the enum.
+        jdbc.update("""
+                insert into transfers (id, kind, from_account_id, to_account_id, amount, currency, status, created_at)
+                values (?, 'TRANSFER', ?, ?, 1, 'USD', 'INTERNAL_TEST_STATUS', statement_timestamp())
+                """, transferId, from, to);
+        try {
+            var response = http.exchange("/api/transfers/" + transferId, HttpMethod.GET,
+                    new HttpEntity<>(headers(owner)), String.class);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(response.getBody()).isNotNull()
+                    .doesNotContain("INTERNAL_TEST_STATUS", "Exception", "stackTrace", "trace");
+        } finally {
+            jdbc.update("delete from transfers where id = ?", transferId);
+        }
+    }
+
+    @Test
+    void directErrorEndpointIsNotOpenedToAuthenticatedUsers() {
+        var response = http.exchange("/error", HttpMethod.GET,
+                new HttpEntity<>(headers(token(uniqueUser("error-direct")))), String.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
     void burstAboveBucketCapacityIsThrottled() {
         String t = token(uniqueUser("burst"));
         int ok = 0, limited = 0;
