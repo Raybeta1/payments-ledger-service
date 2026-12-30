@@ -1,6 +1,7 @@
 package io.github.raybeta1.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.raybeta1.ledger.ratelimit.RedisTokenBucket;
 import java.util.UUID;
@@ -45,6 +46,21 @@ class RedisTokenBucketTest extends IntegrationTest {
             assertThat(redis.getExpire(redisKey, TimeUnit.MILLISECONDS)).isGreaterThan(3_500_000L);
             assertThat(redis.opsForHash().get(redisKey, "ts")).isEqualTo(Long.toString(future));
             assertThat(bucket.tryConsume(key, 10, 1, 1).remaining()).isZero();
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
+    void partiallyStoredBucketDoesNotRefillAsACompletelyNewBucket() {
+        String key = UUID.randomUUID().toString();
+        String redisKey = "ratelimit:" + key;
+        try {
+            redis.opsForHash().put(redisKey, "ts", Long.toString(System.currentTimeMillis()));
+            var stored = redis.opsForHash().entries(redisKey);
+            assertThatThrownBy(() -> bucket.tryConsume(key, 10, 1, 1))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(redis.opsForHash().entries(redisKey)).isEqualTo(stored);
         } finally {
             redis.delete(redisKey);
         }

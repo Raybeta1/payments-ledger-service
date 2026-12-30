@@ -15,9 +15,14 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local state = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(state[1])
 local ts = tonumber(state[2])
-if tokens == nil then
+if state[1] == false and state[2] == false and redis.call('EXISTS', KEYS[1]) == 0 then
   tokens = capacity
   ts = now
+elseif tokens == nil or tokens ~= tokens or tokens == math.huge or tokens < 0
+    or ts == nil or ts ~= ts or ts < 0 or ts > 9007199254740991 or ts ~= math.floor(ts) then
+  -- An existing partial/corrupt bucket is not a new allowance. Let the
+  -- application apply its configured availability policy without mutating it.
+  return redis.error_reply('invalid token bucket state')
 end
 
 local elapsed = math.max(0, now - ts)
