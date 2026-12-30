@@ -67,6 +67,31 @@ class RedisTokenBucketTest extends IntegrationTest {
     }
 
     @Test
+    void malformedBucketValuesAreNeverOverwrittenByAConsumptionAttempt() {
+        String key = UUID.randomUUID().toString();
+        String redisKey = "ratelimit:" + key;
+        try {
+            String now = Long.toString(System.currentTimeMillis());
+            var corrupt = java.util.List.of(
+                    java.util.Map.of("tokens", "not-a-number", "ts", now),
+                    java.util.Map.of("tokens", "-2", "ts", now),
+                    java.util.Map.of("tokens", "1", "ts", "invalid"),
+                    java.util.Map.of("tokens", "1", "ts", "1.5"),
+                    java.util.Map.of("unexpected", "data"));
+            for (var state : corrupt) {
+                redis.delete(redisKey);
+                redis.opsForHash().putAll(redisKey, state);
+                var stored = redis.opsForHash().entries(redisKey);
+                assertThatThrownBy(() -> bucket.tryConsume(key, 10, 1, 1))
+                        .isInstanceOf(org.springframework.dao.DataAccessException.class);
+                assertThat(redis.opsForHash().entries(redisKey)).isEqualTo(stored);
+            }
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
     void repeatedReadsCannotRoundAnAlmostWholeTokenUpToSpendableCredit() {
         String key = UUID.randomUUID().toString();
         String redisKey = "ratelimit:" + key;
