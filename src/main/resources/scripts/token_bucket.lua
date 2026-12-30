@@ -40,7 +40,9 @@ end
 
 -- Preserve the high-water timestamp on a backwards clock jump. Otherwise
 -- the same elapsed time would be credited again when the clock recovers.
-redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', math.max(now, ts))
+-- Lua tostring can round a fractional token balance up to a whole token.
+-- Seventeen significant digits preserve the exact double on the next read.
+redis.call('HSET', KEYS[1], 'tokens', string.format('%.17g', tokens), 'ts', math.max(now, ts))
 -- Do not let expiry reset the bucket before the clock catches up.
 local ttl = math.min(9007199254740991, math.ceil(capacity * 1000 / rate) + 1000 + clock_debt)
 redis.call('PEXPIRE', KEYS[1], string.format('%.0f', ttl))

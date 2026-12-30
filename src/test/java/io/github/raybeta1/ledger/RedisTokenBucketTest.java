@@ -67,6 +67,27 @@ class RedisTokenBucketTest extends IntegrationTest {
     }
 
     @Test
+    void repeatedReadsCannotRoundAnAlmostWholeTokenUpToSpendableCredit() {
+        String key = UUID.randomUUID().toString();
+        String redisKey = "ratelimit:" + key;
+        try {
+            // Keep the refill timestamp in the future to isolate serialization
+            // from actual elapsed time and exercise the same stored fraction twice.
+            redis.opsForHash().put(redisKey, "tokens", "0.9999999999999999");
+            redis.opsForHash().put(redisKey, "ts", Long.toString(System.currentTimeMillis() + 60_000));
+            for (int i = 0; i < 2; i++) {
+                var denied = bucket.tryConsume(key, 10, 1, 1);
+                assertThat(denied.allowed()).isFalse();
+                assertThat(denied.remaining()).isZero();
+            }
+            assertThat(Double.parseDouble((String) redis.opsForHash().get(redisKey, "tokens")))
+                    .isLessThan(1.0);
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
     void concurrentCallersCannotOverdrawBucket() throws Exception {
         String key = UUID.randomUUID().toString();
         AtomicInteger allowed = new AtomicInteger();
