@@ -113,6 +113,24 @@ class RedisTokenBucketTest extends IntegrationTest {
     }
 
     @Test
+    void aCorruptPrincipalBucketUsesTheConfiguredFailOpenPolicyWithoutAFalseAllowanceHeader() {
+        String principal = uniqueUser("corrupt-bucket");
+        String redisKey = "ratelimit:user:" + principal;
+        try {
+            redis.opsForHash().put(redisKey, "ts", Long.toString(System.currentTimeMillis()));
+            var stored = redis.opsForHash().entries(redisKey);
+            var response = http.exchange("/api/accounts", org.springframework.http.HttpMethod.GET,
+                    new org.springframework.http.HttpEntity<>(headers(token(principal))), String.class);
+            assertThat(response.getStatusCode()).isEqualTo(org.springframework.http.HttpStatus.OK);
+            assertThat(response.getHeaders().getFirst("X-RateLimit-Remaining")).isNull();
+            assertThat(response.getHeaders().getFirst("Retry-After")).isNull();
+            assertThat(redis.opsForHash().entries(redisKey)).isEqualTo(stored);
+        } finally {
+            redis.delete(redisKey);
+        }
+    }
+
+    @Test
     void concurrentCallersCannotOverdrawBucket() throws Exception {
         String key = UUID.randomUUID().toString();
         AtomicInteger allowed = new AtomicInteger();
