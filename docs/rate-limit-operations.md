@@ -17,3 +17,11 @@ both availability policies; it does not include ordinary 429 responses. In a loc
 `docker compose logs app redis` helps separate Redis connectivity problems from
 normal throttling. After restoring Redis, check an ordinary authenticated
 request for `X-RateLimit-Remaining` before calling limiter recovery complete.
+
+A partially populated or malformed token-bucket hash is also an availability
+failure, not a fresh bucket. The script preserves its existing contents instead
+of granting a new burst. An invalid script reply is not reported as HTTP 429.
+Inspect the affected Redis state and operational configuration before repairing
+it; deleting bucket keys grants fresh allowance and should not be used as a
+routine recovery shortcut. The configured fail-open or fail-closed policy
+continues to apply to these failures.
