@@ -59,8 +59,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
             d = bucket.tryConsume(key, props.capacity(), props.refillPerSecond(), 1);
         } catch (RuntimeException e) {
             unavailable.increment();
+            // Redis exceptions may contain command arguments or principal keys.
+            // Record the failure category and policy, not the raw exception text.
+            log.warn("rate limiter unavailable ({}), fail-open={}", e.getClass().getSimpleName(), props.failOpen());
             if (props.failOpen()) {
-                log.warn("rate limiter unavailable, allowing request: {}", e.toString());
                 chain.doFilter(req, res);
                 return;
             }
