@@ -36,11 +36,15 @@ public class IdempotencyService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final Counter replays;
+    private final Counter replayIntegrityFailures;
 
     public IdempotencyService(JdbcTemplate jdbc, ObjectMapper mapper, MeterRegistry meters) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.replays = Counter.builder("ledger.idempotency.replays").register(meters);
+        this.replayIntegrityFailures = Counter.builder("ledger.idempotency.replay.integrity.failures")
+                .description("Stored response rejected due to an integrity problem")
+                .register(meters);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -60,7 +64,12 @@ public class IdempotencyService {
                 "insert into idempotency_keys (principal, idem_key, request_hash) values (?, ?, ?) on conflict do nothing",
                 principal, key, hash);
         if (claimed == 0) {
-            return replay(principal, key, hash, status, responseType, validateReplay);
+            try {
+                return replay(principal, key, hash, status, responseType, validateReplay);
+            } catch (StoredIdempotencyException ex) {
+                replayIntegrityFailures.increment();
+                throw ex;
+            }
         }
         T response = action.get();
         String body = toJson(response);

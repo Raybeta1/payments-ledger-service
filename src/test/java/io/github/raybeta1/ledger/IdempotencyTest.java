@@ -2,6 +2,8 @@ package io.github.raybeta1.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 class IdempotencyTest extends IntegrationTest {
+    @Autowired MeterRegistry meters;
 
     @Test
     void retryWithSameKeyReplaysOriginalResponse() {
@@ -136,6 +139,8 @@ class IdempotencyTest extends IntegrationTest {
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(first.getBody().get("id")).isNotEqualTo(second.getBody().get("id"));
+        double replaysBefore = meters.counter("ledger.idempotency.replays").count();
+        double failuresBefore = meters.counter("ledger.idempotency.replay.integrity.failures").count();
         String query = "select response_body from idempotency_keys where principal = ? and idem_key = ?";
         String firstBody = jdbc.queryForObject(query, String.class, user, firstKey);
         String secondBody = jdbc.queryForObject(query, String.class, user, secondKey);
@@ -154,6 +159,9 @@ class IdempotencyTest extends IntegrationTest {
             assertThat(failed.getBody().get("type"))
                     .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
             assertThat(failed.getHeaders().getFirst("Idempotent-Replayed")).isNull();
+            assertThat(meters.counter("ledger.idempotency.replays").count()).isEqualTo(replaysBefore);
+            assertThat(meters.counter("ledger.idempotency.replay.integrity.failures").count())
+                    .isEqualTo(failuresBefore + 1);
             assertThat(balance(from)).isEqualTo(60);
             assertThat(balance(to)).isEqualTo(40);
             assertThat(jdbc.queryForObject("select count(*) from transfers where from_account_id = ?", Long.class, from))
