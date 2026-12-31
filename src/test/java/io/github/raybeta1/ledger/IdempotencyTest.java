@@ -165,6 +165,28 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void anExistingResponseWithoutADigestRemainsReplayableWithoutBackfilling() {
+        String user = uniqueUser("legacy-replay");
+        String token = token(user);
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+        var first = transfer(token, key, from, to, 20);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        jdbc.update("update idempotency_keys set response_digest = null where principal = ? and idem_key = ?",
+                user, key);
+
+        var replay = transfer(token, key, from, to, 20);
+        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(replay.getBody()).isEqualTo(first.getBody());
+        assertThat(jdbc.queryForObject(
+                "select response_digest from idempotency_keys where principal = ? and idem_key = ?",
+                String.class, user, key)).isNull();
+        assertThat(balance(from)).isEqualTo(80);
+    }
+
+    @Test
     void keysAreScopedPerCaller() {
         String alice = token(uniqueUser("alice")), bob = token(uniqueUser("bob"));
         UUID a1 = openAccount(alice), a2 = openAccount(alice), b1 = openAccount(bob), b2 = openAccount(bob);
