@@ -49,12 +49,6 @@ public class IdempotencyService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public <T> IdempotentResult<T> execute(String principal, String key, Object request, int status,
-                                           Class<T> responseType, Supplier<T> action) {
-        return execute(principal, key, request, status, responseType, ignored -> {}, action);
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public <T> IdempotentResult<T> execute(String principal, String key, Object request, int status,
                                            Class<T> responseType, Consumer<T> validateReplay, Supplier<T> action) {
         if (key == null || key.isBlank() || key.length() > 128 || key.indexOf(0) >= 0) {
             throw new BadRequestException("Idempotency-Key header must be 1-128 characters without NUL");

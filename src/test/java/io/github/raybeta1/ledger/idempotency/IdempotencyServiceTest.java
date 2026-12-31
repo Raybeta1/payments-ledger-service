@@ -33,7 +33,7 @@ class IdempotencyServiceTest {
         try {
             var service = new IdempotencyService(jdbc, new ObjectMapper(), meters);
             assertThatThrownBy(() -> service.execute("alice", "a" + (char) 0 + "b", "request", 201,
-                    String.class, () -> "result")).isInstanceOf(BadRequestException.class);
+                    String.class, ignored -> {}, () -> "result")).isInstanceOf(BadRequestException.class);
             verifyNoInteractions(jdbc);
         } finally {
             meters.close();
@@ -48,7 +48,7 @@ class IdempotencyServiceTest {
             when(jdbc.update(anyString(), eq("alice"), eq("key"), anyString())).thenReturn(1);
             when(jdbc.update(anyString(), eq(201), eq("\"result\""), anyString(), eq("alice"), eq("key"))).thenReturn(0);
             var service = new IdempotencyService(jdbc, new ObjectMapper(), meters);
-            assertThatThrownBy(() -> service.execute("alice", "key", "request", 201, String.class, () -> "result"))
+            assertThatThrownBy(() -> service.execute("alice", "key", "request", 201, String.class, ignored -> {}, () -> "result"))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("could not store");
         } finally {
             meters.close();
