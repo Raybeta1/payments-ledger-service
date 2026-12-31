@@ -125,6 +125,46 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void swappingTwoValidResponsesForIdenticalRequestsCannotReplayTheWrongPosting() {
+        String user = uniqueUser("swapped-response");
+        String token = token(user);
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 100);
+        String firstKey = UUID.randomUUID().toString(), secondKey = UUID.randomUUID().toString();
+        var first = transfer(token, firstKey, from, to, 20);
+        var second = transfer(token, secondKey, from, to, 20);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(first.getBody().get("id")).isNotEqualTo(second.getBody().get("id"));
+        String query = "select response_body from idempotency_keys where principal = ? and idem_key = ?";
+        String firstBody = jdbc.queryForObject(query, String.class, user, firstKey);
+        String secondBody = jdbc.queryForObject(query, String.class, user, secondKey);
+        String secondDigest = jdbc.queryForObject(
+                "select response_digest from idempotency_keys where principal = ? and idem_key = ?",
+                String.class, user, secondKey);
+        String firstDigest = jdbc.queryForObject(
+                "select response_digest from idempotency_keys where principal = ? and idem_key = ?",
+                String.class, user, firstKey);
+        assertThat(firstDigest).hasSize(64).isNotEqualTo(secondDigest);
+        String update = "update idempotency_keys set response_body = ?, response_digest = ? where principal = ? and idem_key = ?";
+        try {
+            jdbc.update(update, secondBody, secondDigest, user, firstKey);
+            var failed = transfer(token, firstKey, from, to, 20);
+            assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(failed.getBody().get("type"))
+                    .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
+            assertThat(failed.getHeaders().getFirst("Idempotent-Replayed")).isNull();
+            assertThat(balance(from)).isEqualTo(60);
+            assertThat(balance(to)).isEqualTo(40);
+            assertThat(jdbc.queryForObject("select count(*) from transfers where from_account_id = ?", Long.class, from))
+                    .isEqualTo(2L);
+        } finally {
+            jdbc.update(update, firstBody, firstDigest, user, firstKey);
+        }
+        assertThat(transfer(token, firstKey, from, to, 20).getBody()).isEqualTo(first.getBody());
+    }
+
+    @Test
     void keysAreScopedPerCaller() {
         String alice = token(uniqueUser("alice")), bob = token(uniqueUser("bob"));
         UUID a1 = openAccount(alice), a2 = openAccount(alice), b1 = openAccount(bob), b2 = openAccount(bob);
