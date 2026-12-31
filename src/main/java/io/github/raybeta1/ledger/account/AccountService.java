@@ -6,6 +6,7 @@ import io.github.raybeta1.ledger.account.AccountDtos.DepositRequest;
 import io.github.raybeta1.ledger.account.AccountDtos.EntryResponse;
 import io.github.raybeta1.ledger.idempotency.IdempotencyService;
 import io.github.raybeta1.ledger.idempotency.IdempotentResult;
+import io.github.raybeta1.ledger.idempotency.StoredIdempotencyException;
 import io.github.raybeta1.ledger.security.Caller;
 import io.github.raybeta1.ledger.transfer.TransferDtos.TransferResponse;
 import io.github.raybeta1.ledger.transfer.TransferKind;
@@ -96,12 +97,21 @@ public class AccountService {
         }
         record DepositKey(UUID accountId, long amount) {}
         return idempotency.execute(caller.name(), idempotencyKey, new DepositKey(accountId, req.amount()), 201,
-                TransferResponse.class, () -> {
+                TransferResponse.class, receipt -> verifyDepositReplay(receipt, accountId, req.amount()), () -> {
                     String currency = accounts.findCurrencyById(accountId)
                             .orElseThrow(() -> new NotFoundException("account " + accountId + " not found"));
                     return TransferResponse.from(transfers.post(TransferKind.DEPOSIT, fundingAccountId(currency),
                             accountId, req.amount(), currency));
                 });
+    }
+
+    private void verifyDepositReplay(TransferResponse receipt, UUID accountId, long amount) {
+        // Replay is a read: do not recreate a missing system funding account.
+        String currency = accounts.findCurrencyById(accountId)
+                .orElseThrow(() -> new StoredIdempotencyException("stored deposit account unavailable"));
+        UUID fundingId = accounts.findIdByOwnerAndCurrencyAndType(FUNDING_OWNER, currency, AccountType.SYSTEM)
+                .orElseThrow(() -> new StoredIdempotencyException("stored deposit funding account unavailable"));
+        transfers.verifyReplay(receipt, TransferKind.DEPOSIT, fundingId, accountId, amount, currency);
     }
 
     private UUID fundingAccountId(String currency) {

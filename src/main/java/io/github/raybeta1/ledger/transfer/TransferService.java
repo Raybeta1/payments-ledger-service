@@ -10,9 +10,12 @@ import io.github.raybeta1.ledger.outbox.OutboxWriter;
 import io.github.raybeta1.ledger.web.BadRequestException;
 import io.github.raybeta1.ledger.web.NotFoundException;
 import io.github.raybeta1.ledger.metrics.CommitCounters;
+import io.github.raybeta1.ledger.idempotency.StoredIdempotencyException;
+import io.github.raybeta1.ledger.transfer.TransferDtos.TransferResponse;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.EntityManager;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -87,6 +90,31 @@ public class TransferService {
                 new TransferPostedEvent(eventId, t.getId(), kind, fromId, toId, amount, currency, now));
         CommitCounters.incrementAfterCommit(posted);
         return t;
+    }
+
+    /**
+     * Validate the immutable receipt against both the current request and the
+     * durable posting. Do not substitute the current settlement status for
+     * the original POSTED response. This also checks historical receipts
+     * that predate the integrity digest.
+     */
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public void verifyReplay(TransferResponse receipt, TransferKind kind, UUID fromId,
+                             UUID toId, long amount, String currency) {
+        if (receipt.kind() != kind || !fromId.equals(receipt.fromAccountId())
+                || !toId.equals(receipt.toAccountId()) || amount != receipt.amount()
+                || !currency.equals(receipt.currency()) || receipt.status() != TransferStatus.POSTED) {
+            throw new StoredIdempotencyException("stored response does not match its posting request");
+        }
+        Transfer stored = em.find(Transfer.class, receipt.id());
+        if (stored == null || stored.getKind() != kind || !fromId.equals(stored.getFromAccountId())
+                || !toId.equals(stored.getToAccountId()) || stored.getAmount() != amount
+                || !currency.equals(stored.getCurrency())
+                // PostgreSQL persists microseconds; the initial response may contain nanoseconds.
+                || Duration.between(stored.getCreatedAt(), receipt.createdAt()).abs()
+                        .compareTo(Duration.ofNanos(1_000)) >= 0) {
+            throw new StoredIdempotencyException("stored response does not match the durable posting");
+        }
     }
 
     /**

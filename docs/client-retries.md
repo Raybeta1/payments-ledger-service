@@ -17,6 +17,24 @@ the destination account, not just the amount.
 | HTTP 422, `balance-limit-exceeded` | The posting was rejected. Retrying unchanged will not help while the balances are at the same limits. |
 | HTTP 422, `insufficient-funds` | The posting did not complete. The failed transaction released the key; retry only if the same operation is still intended. |
 
+### Stored receipt integrity
+
+Newly committed responses include a SHA-256 digest bound to the caller, key,
+request hash, HTTP status and exact response bytes. This detects accidental
+corruption and swapped receipts, not malicious alteration by someone with
+database write access. The migration leaves historical digests unset; replay
+still validates the request, original posting status, financial fields and
+durable transfer record, without changing the receipt. A historical receipt
+without a digest cannot prove original identity if replaced with an otherwise
+identical valid posting.
+
+A receipt rejected by those checks returns HTTP 500 with problem type
+`idempotency-response-unavailable`. Keep the key and investigate the durable
+posting; never remove the idempotency row to make the replay succeed. The
+`ledger.idempotency.replay.integrity.failures` counter records these rejected
+replays separately from `ledger.idempotency.replays`. Operators should
+investigate increases even when the corresponding ledger balances reconcile.
+
 For current settlement status, read `GET /api/transfers/{id}`. A replay can
 still show `POSTED` even after the current state has changed to `SETTLED`.
 Avoid submitting another payment to check whether the first one settled.
