@@ -85,9 +85,13 @@ class IdempotencyTest extends IntegrationTest {
         String key = UUID.randomUUID().toString();
         transfer(t, key, from, to, 100);
 
+        double failuresBefore = meters.counter("ledger.idempotency.replay.integrity.failures").count();
+        double replaysBefore = meters.counter("ledger.idempotency.replays").count();
         var reused = transfer(t, key, from, to, 999);
 
         assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(meters.counter("ledger.idempotency.replay.integrity.failures").count()).isEqualTo(failuresBefore);
+        assertThat(meters.counter("ledger.idempotency.replays").count()).isEqualTo(replaysBefore);
         assertThat(balance(from)).isEqualTo(900);
     }
 
