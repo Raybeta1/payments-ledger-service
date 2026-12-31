@@ -56,9 +56,10 @@ public class IdempotencyService {
             return replay(principal, key, hash, status, responseType);
         }
         T response = action.get();
+        String body = toJson(response);
         int stored = jdbc.update(
-                "update idempotency_keys set status_code = ?, response_body = ? where principal = ? and idem_key = ?",
-                status, toJson(response), principal, key);
+                "update idempotency_keys set status_code = ?, response_body = ?, response_digest = ? where principal = ? and idem_key = ?",
+                status, body, responseDigest(principal, key, hash, status, body), principal, key);
         if (stored != 1) {
             throw new StoredIdempotencyException("could not store the idempotent response");
         }
@@ -67,7 +68,7 @@ public class IdempotencyService {
 
     private <T> IdempotentResult<T> replay(String principal, String key, String hash, int expectedStatus, Class<T> type) {
         return jdbc.queryForObject(
-                "select request_hash, status_code, response_body from idempotency_keys where principal = ? and idem_key = ?",
+                "select request_hash, status_code, response_body, response_digest from idempotency_keys where principal = ? and idem_key = ?",
                 (rs, n) -> {
                     if (!rs.getString("request_hash").equals(hash)) {
                         throw new IdempotencyKeyReusedException(key);
@@ -76,6 +77,10 @@ public class IdempotencyService {
                     String body = rs.getString("response_body");
                     if (status != expectedStatus || body == null || body.isBlank()) {
                         throw new StoredIdempotencyException("incomplete or invalid stored idempotency response");
+                    }
+                    String digest = rs.getString("response_digest");
+                    if (digest != null && !digest.equals(responseDigest(principal, key, hash, status, body))) {
+                        throw new StoredIdempotencyException("stored idempotency response digest mismatch");
                     }
                     try {
                         T decoded = mapper.readerFor(type)
@@ -103,6 +108,17 @@ public class IdempotencyService {
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException(e);
         }
+    }
+
+    // Length-prefix variable fields to bind the exact response to this caller,
+    // key, request and HTTP status without ambiguous delimiter concatenation.
+    static String responseDigest(String principal, String key, String requestHash, int status, String body) {
+        return sha256("ledger-response-v1:" + framed(principal) + framed(key)
+                + framed(requestHash) + framed(Integer.toString(status)) + framed(body));
+    }
+
+    private static String framed(String value) {
+        return value.length() + ":" + value;
     }
 
     static String sha256(String s) {
