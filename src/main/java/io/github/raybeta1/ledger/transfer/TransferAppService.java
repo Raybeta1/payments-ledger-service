@@ -37,7 +37,9 @@ public class TransferAppService {
         if (!caller.canAccess(owner)) {
             throw new AccessDeniedException("you can only transfer from your own accounts");
         }
-        return idempotency.execute(caller.name(), key, req, 201, TransferResponse.class, () -> {
+        return idempotency.execute(caller.name(), key, req, 201, TransferResponse.class,
+                receipt -> transfers.verifyReplay(receipt, TransferKind.TRANSFER, req.fromAccountId(),
+                        req.toAccountId(), req.amount(), req.currency()), () -> {
             Transfer t = transfers.post(TransferKind.TRANSFER, req.fromAccountId(), req.toAccountId(), req.amount(),
                     req.currency());
             return TransferResponse.from(t);

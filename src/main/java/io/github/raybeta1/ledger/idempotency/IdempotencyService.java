@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -45,6 +46,12 @@ public class IdempotencyService {
     @Transactional(propagation = Propagation.MANDATORY)
     public <T> IdempotentResult<T> execute(String principal, String key, Object request, int status,
                                            Class<T> responseType, Supplier<T> action) {
+        return execute(principal, key, request, status, responseType, ignored -> {}, action);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public <T> IdempotentResult<T> execute(String principal, String key, Object request, int status,
+                                           Class<T> responseType, Consumer<T> validateReplay, Supplier<T> action) {
         if (key == null || key.isBlank() || key.length() > 128 || key.indexOf(0) >= 0) {
             throw new BadRequestException("Idempotency-Key header must be 1-128 characters without NUL");
         }
@@ -53,7 +60,7 @@ public class IdempotencyService {
                 "insert into idempotency_keys (principal, idem_key, request_hash) values (?, ?, ?) on conflict do nothing",
                 principal, key, hash);
         if (claimed == 0) {
-            return replay(principal, key, hash, status, responseType);
+            return replay(principal, key, hash, status, responseType, validateReplay);
         }
         T response = action.get();
         String body = toJson(response);
@@ -66,7 +73,8 @@ public class IdempotencyService {
         return new IdempotentResult<>(status, response, false);
     }
 
-    private <T> IdempotentResult<T> replay(String principal, String key, String hash, int expectedStatus, Class<T> type) {
+    private <T> IdempotentResult<T> replay(String principal, String key, String hash, int expectedStatus, Class<T> type,
+                                          Consumer<T> validateReplay) {
         return jdbc.queryForObject(
                 "select request_hash, status_code, response_body, response_digest from idempotency_keys where principal = ? and idem_key = ?",
                 (rs, n) -> {
@@ -91,6 +99,7 @@ public class IdempotencyService {
                         if (decoded == null) {
                             throw new StoredIdempotencyException("null stored idempotency response");
                         }
+                        validateReplay.accept(decoded);
                         var result = new IdempotentResult<>(status, decoded, true);
                         replays.increment();
                         return result;
