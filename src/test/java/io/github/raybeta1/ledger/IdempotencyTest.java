@@ -103,8 +103,14 @@ class IdempotencyTest extends IntegrationTest {
         String body = jdbc.queryForObject(
                 "select response_body from idempotency_keys where principal = ? and idem_key = ?",
                 String.class, user, key);
+        String digest = jdbc.queryForObject(
+                "select response_digest from idempotency_keys where principal = ? and idem_key = ?",
+                String.class, user, key);
         try {
-            for (String corrupt : java.util.Arrays.asList(null, "", "null", "{", "{}")) {
+            // Exercise the decoder itself, not just the new checksum guard.
+            jdbc.update("update idempotency_keys set response_digest = null where principal = ? and idem_key = ?",
+                    user, key);
+            for (String corrupt : java.util.Arrays.asList(null, "", "null", "{", "{}", body + " null")) {
                 jdbc.update("update idempotency_keys set response_body = ? where principal = ? and idem_key = ?",
                         corrupt, user, key);
                 var failedReplay = transfer(t, key, from, to, 20);
@@ -119,8 +125,8 @@ class IdempotencyTest extends IntegrationTest {
             assertThat(transfer(t, key, from, to, 20).getStatusCode())
                     .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         } finally {
-            jdbc.update("update idempotency_keys set response_body = ?, status_code = 201 where principal = ? and idem_key = ?",
-                    body, user, key);
+            jdbc.update("update idempotency_keys set response_body = ?, status_code = 201, response_digest = ? where principal = ? and idem_key = ?",
+                    body, digest, user, key);
         }
         var replay = transfer(t, key, from, to, 20);
         assertThat(replay.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
