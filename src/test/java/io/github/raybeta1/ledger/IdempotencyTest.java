@@ -212,6 +212,28 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void legacyReceiptReferringToANonexistentPostingCannotBeReplayed() {
+        String user = uniqueUser("legacy-id");
+        String token = token(user);
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+        assertThat(transfer(token, key, from, to, 20).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        jdbc.update("""
+                update idempotency_keys set response_digest = null,
+                    response_body = jsonb_set(response_body::jsonb, '{id}', to_jsonb(?::text))::text
+                where principal = ? and idem_key = ?
+                """, UUID.randomUUID().toString(), user, key);
+
+        var replay = transfer(token, key, from, to, 20);
+        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(replay.getBody().get("type"))
+                .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
+        assertThat(balance(from)).isEqualTo(80);
+        assertThat(balance(to)).isEqualTo(20);
+    }
+
+    @Test
     void keysAreScopedPerCaller() {
         String alice = token(uniqueUser("alice")), bob = token(uniqueUser("bob"));
         UUID a1 = openAccount(alice), a2 = openAccount(alice), b1 = openAccount(bob), b2 = openAccount(bob);
