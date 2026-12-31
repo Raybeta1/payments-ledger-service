@@ -187,6 +187,31 @@ class IdempotencyTest extends IntegrationTest {
     }
 
     @Test
+    void legacyReceiptWithAChangedFinancialFieldFailsEvenWithoutDigest() {
+        String user = uniqueUser("legacy-amount");
+        String token = token(user);
+        UUID from = openAccount(token), to = openAccount(token);
+        deposit(from, 100);
+        String key = UUID.randomUUID().toString();
+        var first = transfer(token, key, from, to, 20);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        jdbc.update("""
+                update idempotency_keys set response_digest = null,
+                    response_body = jsonb_set(response_body::jsonb, '{amount}', '21'::jsonb)::text
+                where principal = ? and idem_key = ?
+                """, user, key);
+
+        var replay = transfer(token, key, from, to, 20);
+        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(replay.getBody().get("type"))
+                .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
+        assertThat(balance(from)).isEqualTo(80);
+        assertThat(balance(to)).isEqualTo(20);
+        assertThat(jdbc.queryForObject("select count(*) from transfers where from_account_id = ?", Long.class, from))
+                .isEqualTo(1L);
+    }
+
+    @Test
     void keysAreScopedPerCaller() {
         String alice = token(uniqueUser("alice")), bob = token(uniqueUser("bob"));
         UUID a1 = openAccount(alice), a2 = openAccount(alice), b1 = openAccount(bob), b2 = openAccount(bob);
