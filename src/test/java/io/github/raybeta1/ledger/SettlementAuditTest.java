@@ -101,6 +101,36 @@ class SettlementAuditTest extends IntegrationTest {
     }
 
     @Test
+    void aPendingTransferWithMultipleProcessedEnvelopesCountsOnlyOnce() {
+        String owner = token(uniqueUser("marker-audit"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID pending = insert(from, to, "POSTED", 120);
+            UUID unrelatedConsumer = insert(from, to, "POSTED", 120);
+            for (int i = 0; i < 2; i++) {
+                insertEnvelopeMarker(pending, "settlement");
+            }
+            insertEnvelopeMarker(unrelatedConsumer, "other-consumer");
+
+            var report = audit.verify();
+            assertThat(report.pendingWithProcessedMarkers()).isEqualTo(before.pendingWithProcessedMarkers() + 1);
+            assertThat(report.recordsConsistent()).isFalse();
+            assertThat(report.pendingWithProcessedMarkers()).isEqualTo(audit.verify().pendingWithProcessedMarkers());
+        });
+    }
+
+    private void insertEnvelopeMarker(UUID transfer, String consumer) {
+        UUID event = UUID.randomUUID();
+        jdbc.update("""
+                insert into outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
+                values (?, 'Transfer', ?, 'TransferPosted', '{}')
+                """, event, transfer);
+        jdbc.update("insert into processed_events (consumer, event_id) values (?, ?)", consumer, event);
+    }
+
+    @Test
     void settlementSummaryReturnsOnlyAggregateDiagnosticsToAdministrators() {
         String path = "/api/admin/ledger/settlements";
         assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -112,7 +142,8 @@ class SettlementAuditTest extends IntegrationTest {
         assertThat(response.getBody().get("posted")).isInstanceOf(Number.class);
         assertThat(response.getBody().get("settled")).isInstanceOf(Number.class);
         assertThat(response.getBody().get("settlementFailed")).isInstanceOf(Number.class);
-        assertThat(response.getBody().size()).isEqualTo(9);
+        assertThat(response.getBody().get("pendingWithProcessedMarkers")).isEqualTo(0);
+        assertThat(response.getBody().size()).isEqualTo(10);
     }
 
     private void addSettlement(UUID transfer, int ageSeconds) {
