@@ -107,6 +107,14 @@ public class SettlementService {
         requireMatchingPosting(t, event);
         if (t.getStatus() == TransferStatus.POSTED) {
             requireNoExistingSettlement(t);
+            // A marker created by an earlier successful attempt is a durable
+            // inconsistency here, not permission for the DLT to declare failure.
+            Boolean processed = jdbc.queryForObject(
+                    "select exists (select 1 from processed_events where consumer = ? and event_id = ?)",
+                    Boolean.class, CONSUMER, event.eventId());
+            if (Boolean.TRUE.equals(processed)) {
+                throw new PermanentSettlementException("pending transfer has an existing processed marker " + t.getId());
+            }
         }
         if (t.markSettlementFailed()) {
             CommitCounters.incrementAfterCommit(failed);
