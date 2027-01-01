@@ -176,3 +176,15 @@ A gateway reference that is missing, blank, too long for durable storage, or
 contains a NUL is treated as an unsuccessful attempt and retried. This is not
 evidence that an external settlement did not happen. A production gateway
 must use a stable idempotency identity and be reconciled independently.
+
+### Pending transfers with processed markers
+
+A `POSTED` transfer and a committed settlement-consumer marker for its retained
+TransferPosted envelope cannot coexist in the normal atomic settlement path.
+The settlement audit reports `pendingWithProcessedMarkers` as a transfer count
+(not a count of duplicate markers). Redelivery and an alternate event ID
+cannot safely resolve this inconsistency automatically; the service refuses
+to call the rail or mark the transfer failed. Inspect the retained envelope,
+processed marker, transfer and external settlement records together. Do not
+delete the marker, force the transfer state, or resend a payment to make the
+audit pass. The outbox audit separately detects missing/duplicate envelopes.

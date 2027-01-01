@@ -3,6 +3,12 @@ package io.github.raybeta1.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.raybeta1.ledger.web.SettlementAuditController;
+import io.github.raybeta1.ledger.settlement.SettlementService;
+import io.github.raybeta1.ledger.settlement.PermanentSettlementException;
+import io.github.raybeta1.ledger.transfer.TransferKind;
+import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import java.time.Instant;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class SettlementAuditTest extends IntegrationTest {
     @Autowired SettlementAuditController audit;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired SettlementService settlement;
 
     @Test
     void separatesStoredStatusesAndMeasuresAgeOnlyForPostedTransfers() {
@@ -101,6 +108,56 @@ class SettlementAuditTest extends IntegrationTest {
     }
 
     @Test
+    void aPendingTransferWithMultipleProcessedEnvelopesCountsOnlyOnce() {
+        String owner = token(uniqueUser("marker-audit"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID pending = insert(from, to, "POSTED", 120);
+            UUID unrelatedConsumer = insert(from, to, "POSTED", 120);
+            for (int i = 0; i < 2; i++) {
+                insertEnvelopeMarker(pending, "settlement");
+            }
+            insertEnvelopeMarker(unrelatedConsumer, "other-consumer");
+
+            var report = audit.verify();
+            assertThat(report.pendingWithProcessedMarkers()).isEqualTo(before.pendingWithProcessedMarkers() + 1);
+            assertThat(report.recordsConsistent()).isFalse();
+            assertThat(report.pendingWithProcessedMarkers()).isEqualTo(audit.verify().pendingWithProcessedMarkers());
+        });
+    }
+
+    private void insertEnvelopeMarker(UUID transfer, String consumer) {
+        UUID event = UUID.randomUUID();
+        jdbc.update("""
+                insert into outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
+                values (?, 'Transfer', ?, 'TransferPosted', '{}')
+                """, event, transfer);
+        jdbc.update("insert into processed_events (consumer, event_id) values (?, ?)", consumer, event);
+    }
+
+    @Test
+    void realPendingMarkerBlocksAlternateSettlementAndLeavesExistingRecordsIntact() {
+        String owner = token(uniqueUser("marker-recovery"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            UUID pending = insert(from, to, "POSTED", 120);
+            insertEnvelopeMarker(pending, "settlement");
+            var event = new TransferPostedEvent(UUID.randomUUID(), pending, TransferKind.TRANSFER,
+                    from, to, 1, "USD", Instant.now());
+            assertThatThrownBy(() -> settlement.settle(event))
+                    .isInstanceOf(PermanentSettlementException.class).hasMessageContaining("another processed envelope");
+            assertThat(status(pending)).isEqualTo("POSTED");
+            assertThat(jdbc.queryForObject("select count(*) from settlements where transfer_id = ?", Long.class, pending))
+                    .isZero();
+            // The failed attempt's newly inserted marker is rolled back with this fixture.
+            assertThat(audit.verify().pendingWithProcessedMarkers()).isPositive();
+        });
+    }
+
+    @Test
     void settlementSummaryReturnsOnlyAggregateDiagnosticsToAdministrators() {
         String path = "/api/admin/ledger/settlements";
         assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -112,7 +169,8 @@ class SettlementAuditTest extends IntegrationTest {
         assertThat(response.getBody().get("posted")).isInstanceOf(Number.class);
         assertThat(response.getBody().get("settled")).isInstanceOf(Number.class);
         assertThat(response.getBody().get("settlementFailed")).isInstanceOf(Number.class);
-        assertThat(response.getBody().size()).isEqualTo(9);
+        assertThat(response.getBody().get("pendingWithProcessedMarkers")).isEqualTo(0);
+        assertThat(response.getBody().size()).isEqualTo(10);
     }
 
     private void addSettlement(UUID transfer, int ageSeconds) {

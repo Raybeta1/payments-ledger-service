@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class SettlementService {
 
-    static final String CONSUMER = "settlement";
+    public static final String CONSUMER = "settlement";
     private static final Logger log = LoggerFactory.getLogger(SettlementService.class);
 
     private final JdbcTemplate jdbc;
@@ -52,20 +52,21 @@ public class SettlementService {
         int fresh = jdbc.update(
                 "insert into processed_events (consumer, event_id) values (?, ?) on conflict do nothing",
                 CONSUMER, event.eventId());
-        if (fresh == 0) {
-            duplicates.increment();
-            log.debug("duplicate event {} skipped", event.eventId());
-            return false;
-        }
         Transfer t = transfers.findByIdForUpdate(event.transferId())
                 .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
         requireMatchingPosting(t, event);
+        if (fresh == 0 && t.getStatus() == TransferStatus.POSTED) {
+            // A committed deduplication marker cannot coexist with a pending
+            // transfer in the healthy atomic write path. Do not call the rail.
+            throw new PermanentSettlementException("pending transfer has an existing processed marker " + t.getId());
+        }
         if (t.getStatus() != TransferStatus.POSTED) {
             // A different event ID can still refer to a transfer that is already terminal.
             duplicates.increment();
             return false;
         }
         requireNoExistingSettlement(t);
+        requireNoOtherProcessedEnvelope(t, event.eventId());
         String ref = gateway.settle(event);
         if (ref == null || ref.isBlank() || ref.length() > 64 || ref.indexOf(0) >= 0) {
             // Do not turn an unusable external result into a successful local settlement.
@@ -99,6 +100,20 @@ public class SettlementService {
         }
     }
 
+    private void requireNoOtherProcessedEnvelope(Transfer t, UUID eventId) {
+        Boolean processed = jdbc.queryForObject("""
+                select exists (
+                    select 1 from outbox_events e
+                    join processed_events p on p.event_id = e.id and p.consumer = ?
+                    where e.aggregate_type = 'Transfer' and e.event_type = 'TransferPosted'
+                      and e.aggregate_id = ? and e.id <> ?
+                )
+                """, Boolean.class, CONSUMER, t.getId(), eventId);
+        if (Boolean.TRUE.equals(processed)) {
+            throw new PermanentSettlementException("pending transfer has another processed envelope " + t.getId());
+        }
+    }
+
     /** Called for events that landed in the dead-letter topic. */
     @Transactional
     public void markFailed(TransferPostedEvent event) {
@@ -107,6 +122,15 @@ public class SettlementService {
         requireMatchingPosting(t, event);
         if (t.getStatus() == TransferStatus.POSTED) {
             requireNoExistingSettlement(t);
+            // A marker created by an earlier successful attempt is a durable
+            // inconsistency here, not permission for the DLT to declare failure.
+            Boolean processed = jdbc.queryForObject(
+                    "select exists (select 1 from processed_events where consumer = ? and event_id = ?)",
+                    Boolean.class, CONSUMER, event.eventId());
+            if (Boolean.TRUE.equals(processed)) {
+                throw new PermanentSettlementException("pending transfer has an existing processed marker " + t.getId());
+            }
+            requireNoOtherProcessedEnvelope(t, event.eventId());
         }
         if (t.markSettlementFailed()) {
             CommitCounters.incrementAfterCommit(failed);

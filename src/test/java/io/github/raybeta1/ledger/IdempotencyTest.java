@@ -213,20 +213,28 @@ class IdempotencyTest extends IntegrationTest {
         String key = UUID.randomUUID().toString();
         var first = transfer(token, key, from, to, 20);
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        jdbc.update("""
-                update idempotency_keys set response_digest = null,
-                    response_body = jsonb_set(response_body::jsonb, '{amount}', '21'::jsonb)::text
-                where principal = ? and idem_key = ?
-                """, user, key);
+        var storedReceipt = jdbc.queryForMap(
+                "select response_body, response_digest from idempotency_keys where principal = ? and idem_key = ?",
+                user, key);
+        try {
+            jdbc.update("""
+                    update idempotency_keys set response_digest = null,
+                        response_body = jsonb_set(response_body::jsonb, '{amount}', '21'::jsonb)::text
+                    where principal = ? and idem_key = ?
+                    """, user, key);
 
-        var replay = transfer(token, key, from, to, 20);
-        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
-        assertThat(replay.getBody().get("type"))
-                .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
-        assertThat(balance(from)).isEqualTo(80);
-        assertThat(balance(to)).isEqualTo(20);
-        assertThat(jdbc.queryForObject("select count(*) from transfers where from_account_id = ?", Long.class, from))
-                .isEqualTo(1L);
+            var replay = transfer(token, key, from, to, 20);
+            assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(replay.getBody().get("type"))
+                    .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
+            assertThat(balance(from)).isEqualTo(80);
+            assertThat(balance(to)).isEqualTo(20);
+            assertThat(jdbc.queryForObject("select count(*) from transfers where from_account_id = ?", Long.class, from))
+                    .isEqualTo(1L);
+        } finally {
+            jdbc.update("update idempotency_keys set response_body = ?, response_digest = ? where principal = ? and idem_key = ?",
+                    storedReceipt.get("response_body"), storedReceipt.get("response_digest"), user, key);
+        }
     }
 
     @Test
@@ -237,18 +245,26 @@ class IdempotencyTest extends IntegrationTest {
         deposit(from, 100);
         String key = UUID.randomUUID().toString();
         assertThat(transfer(token, key, from, to, 20).getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        jdbc.update("""
-                update idempotency_keys set response_digest = null,
-                    response_body = jsonb_set(response_body::jsonb, '{id}', to_jsonb(?::text))::text
-                where principal = ? and idem_key = ?
-                """, UUID.randomUUID().toString(), user, key);
+        var storedReceipt = jdbc.queryForMap(
+                "select response_body, response_digest from idempotency_keys where principal = ? and idem_key = ?",
+                user, key);
+        try {
+            jdbc.update("""
+                    update idempotency_keys set response_digest = null,
+                        response_body = jsonb_set(response_body::jsonb, '{id}', to_jsonb(?::text))::text
+                    where principal = ? and idem_key = ?
+                    """, UUID.randomUUID().toString(), user, key);
 
-        var replay = transfer(token, key, from, to, 20);
-        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
-        assertThat(replay.getBody().get("type"))
-                .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
-        assertThat(balance(from)).isEqualTo(80);
-        assertThat(balance(to)).isEqualTo(20);
+            var replay = transfer(token, key, from, to, 20);
+            assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(replay.getBody().get("type"))
+                    .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
+            assertThat(balance(from)).isEqualTo(80);
+            assertThat(balance(to)).isEqualTo(20);
+        } finally {
+            jdbc.update("update idempotency_keys set response_body = ?, response_digest = ? where principal = ? and idem_key = ?",
+                    storedReceipt.get("response_body"), storedReceipt.get("response_digest"), user, key);
+        }
     }
 
     @Test
@@ -259,16 +275,24 @@ class IdempotencyTest extends IntegrationTest {
         deposit(from, 100);
         String key = UUID.randomUUID().toString();
         assertThat(transfer(token, key, from, to, 20).getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        jdbc.update("""
-                update idempotency_keys set response_digest = null,
-                    response_body = jsonb_set(response_body::jsonb, '{status}', '"SETTLED"'::jsonb)::text
-                where principal = ? and idem_key = ?
-                """, user, key);
-        var replay = transfer(token, key, from, to, 20);
-        assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
-        assertThat(replay.getBody().get("type"))
-                .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
-        assertThat(balance(from)).isEqualTo(80);
+        var storedReceipt = jdbc.queryForMap(
+                "select response_body, response_digest from idempotency_keys where principal = ? and idem_key = ?",
+                user, key);
+        try {
+            jdbc.update("""
+                    update idempotency_keys set response_digest = null,
+                        response_body = jsonb_set(response_body::jsonb, '{status}', '"SETTLED"'::jsonb)::text
+                    where principal = ? and idem_key = ?
+                    """, user, key);
+            var replay = transfer(token, key, from, to, 20);
+            assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(replay.getBody().get("type"))
+                    .isEqualTo("https://ledger.example/problems/idempotency-response-unavailable");
+            assertThat(balance(from)).isEqualTo(80);
+        } finally {
+            jdbc.update("update idempotency_keys set response_body = ?, response_digest = ? where principal = ? and idem_key = ?",
+                    storedReceipt.get("response_body"), storedReceipt.get("response_digest"), user, key);
+        }
     }
 
     @Test

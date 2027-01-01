@@ -86,9 +86,22 @@ elif path == "/api/admin/ledger/outbox":
               "payloadMismatches": 1 if scenario == "corrupt-outbox-payload" else 0}
     if scenario == "missing-outbox-payload-count":
         del result["payloadMismatches"]
+elif path == "/api/admin/ledger/idempotency":
+    result = {"storageConsistent": scenario != "bad-receipt-audit",
+              "total": 2, "incomplete": 0, "digestMismatches": 0, "invalidReceipts": 0,
+              "legacyReadable": 0, "verifiedDigests": 2}
+    if scenario == "receipt-digest-mismatch":
+        result["digestMismatches"] = 1
+    if scenario == "missing-receipt-count":
+        del result["verifiedDigests"]
+    if scenario == "incorrect-receipt-total":
+        result["total"] = 3
 elif path == "/api/admin/ledger/settlements":
     result = {"recordsConsistent": scenario != "bad-settlement-audit",
-              "settled": 0 if scenario == "empty-settlement-audit" else 1}
+              "settled": 0 if scenario == "empty-settlement-audit" else 1,
+              "pendingWithProcessedMarkers": 1 if scenario == "pending-processed-marker" else 0}
+    if scenario == "missing-processed-marker-count":
+        del result["pendingWithProcessedMarkers"]
 else:
     raise AssertionError(path)
 print(json.dumps(result))
@@ -195,6 +208,16 @@ class LedgerSmokeTest(unittest.TestCase):
                 self.assertNotIn("/api/transfers/transfer", requests)
                 self.assertNotIn("Ledger smoke passed", result.stdout)
 
+    def test_receipt_audit_requires_verified_digests_and_coherent_counts(self):
+        for scenario in ("bad-receipt-audit", "receipt-digest-mismatch",
+                         "missing-receipt-count", "incorrect-receipt-total"):
+            with self.subTest(scenario=scenario):
+                result, requests = self.run_smoke(scenario, "--wait-settlement")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Idempotency receipt audit failed", result.stderr)
+                self.assertNotIn("/api/transfers/transfer", requests)
+                self.assertNotIn("Ledger smoke passed", result.stdout)
+
     def test_settlement_wait_polls_the_original_transfer(self):
         result, requests = self.run_smoke("healthy", "--wait-settlement")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -204,7 +227,8 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertEqual(requests[-1], "/api/admin/ledger/settlements")
 
     def test_settlement_record_audit_disagrees_after_status_success(self):
-        for scenario in ("bad-settlement-audit", "empty-settlement-audit"):
+        for scenario in ("bad-settlement-audit", "empty-settlement-audit",
+                         "pending-processed-marker", "missing-processed-marker-count"):
             with self.subTest(scenario=scenario):
                 result, requests = self.run_smoke(scenario, "--wait-settlement")
                 self.assertNotEqual(result.returncode, 0)

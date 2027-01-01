@@ -136,6 +136,15 @@ if ! request "$base/api/admin/ledger/outbox" -H "Authorization: Bearer $admin_to
   printf 'Outbox record audit failed. Inspect /api/admin/ledger/outbox locally.\n' >&2
   exit 1
 fi
+if ! request "$base/api/admin/ledger/idempotency" -H "Authorization: Bearer $admin_token" \
+  | jq -e '.storageConsistent == true and .incomplete == 0
+        and .digestMismatches == 0 and .invalidReceipts == 0
+        and (.verifiedDigests | numbers) >= 2
+        and (.legacyReadable | numbers) >= 0
+        and (.total | numbers) == (.verifiedDigests + .legacyReadable)' >/dev/null; then
+  printf 'Idempotency receipt audit failed. Inspect /api/admin/ledger/idempotency locally.\n' >&2
+  exit 1
+fi
 if "$wait_settlement"; then
   status=POSTED
   for ((attempt = 1; attempt <= 30; attempt++)); do
@@ -162,7 +171,7 @@ if "$wait_settlement"; then
     exit 1
   fi
   if ! request "$base/api/admin/ledger/settlements" -H "Authorization: Bearer $admin_token" \
-    | jq -e '.recordsConsistent == true and (.settled | numbers) > 0' >/dev/null; then
+    | jq -e '.recordsConsistent == true and (.settled | numbers) > 0 and .pendingWithProcessedMarkers == 0' >/dev/null; then
     printf 'Settlement record audit failed. Inspect /api/admin/ledger/settlements locally.\n' >&2
     exit 1
   fi

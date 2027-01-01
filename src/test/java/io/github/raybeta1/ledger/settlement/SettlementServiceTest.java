@@ -126,6 +126,66 @@ class SettlementServiceTest {
         }
     }
 
+    @Test
+    void duplicateMarkerForStillPendingTransferIsNotAHealthyDuplicate() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            var event = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "USD");
+            when(jdbc.update(anyString(), eq(SettlementService.CONSUMER), eq(event.eventId()))).thenReturn(0);
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            assertThatThrownBy(() -> service.settle(event)).isInstanceOf(PermanentSettlementException.class)
+                    .hasMessageContaining("processed marker");
+            assertThat(transfer.getStatus()).isEqualTo(TransferStatus.POSTED);
+            assertThat(meters.get("ledger.settlement.duplicates").counter().count()).isZero();
+            verifyNoInteractions(records, gateway);
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    void deadLetterCannotConvertPendingTransferWithProcessedMarkerToFailure() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            var event = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "USD");
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            when(records.findByTransferId(transfer.getId())).thenReturn(Optional.empty());
+            when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(SettlementService.CONSUMER),
+                    eq(event.eventId()))).thenReturn(true);
+            assertThatThrownBy(() -> service.markFailed(event)).isInstanceOf(PermanentSettlementException.class)
+                    .hasMessageContaining("processed marker");
+            assertThat(transfer.getStatus()).isEqualTo(TransferStatus.POSTED);
+            assertThat(meters.get("ledger.settlement.failed").counter().count()).isZero();
+            verifyNoInteractions(gateway);
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    void aSecondEventIdCannotBypassAProcessedRetainedEnvelopeForAPendingTransfer() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var service = new SettlementService(jdbc, transfers, records, gateway, meters);
+            var event = event(TransferKind.TRANSFER, transfer.getFromAccountId(), transfer.getToAccountId(), 250, "USD");
+            when(transfers.findByIdForUpdate(transfer.getId())).thenReturn(Optional.of(transfer));
+            when(records.findByTransferId(transfer.getId())).thenReturn(Optional.empty());
+            when(jdbc.update(anyString(), eq(SettlementService.CONSUMER), eq(event.eventId()))).thenReturn(1);
+            when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(SettlementService.CONSUMER),
+                    eq(transfer.getId()), eq(event.eventId()))).thenReturn(true);
+            assertThatThrownBy(() -> service.settle(event)).isInstanceOf(PermanentSettlementException.class)
+                    .hasMessageContaining("another processed envelope");
+            assertThatThrownBy(() -> service.markFailed(event)).isInstanceOf(PermanentSettlementException.class)
+                    .hasMessageContaining("another processed envelope");
+            assertThat(transfer.getStatus()).isEqualTo(TransferStatus.POSTED);
+            verifyNoInteractions(gateway);
+        } finally {
+            meters.close();
+        }
+    }
+
     private TransferPostedEvent event(TransferKind kind, UUID from, UUID to, long amount, String currency) {
         return new TransferPostedEvent(UUID.randomUUID(), transfer.getId(), kind, from, to, amount, currency,
                 Instant.EPOCH);

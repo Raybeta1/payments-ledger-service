@@ -2,6 +2,7 @@ package io.github.raybeta1.ledger.idempotency;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import io.github.raybeta1.ledger.web.BadRequestException;
 import io.micrometer.core.instrument.Counter;
@@ -94,11 +95,7 @@ public class IdempotencyService {
                         throw new StoredIdempotencyException("stored idempotency response digest mismatch");
                     }
                     try {
-                        T decoded = mapper.readerFor(type)
-                                .with(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
-                                .with(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
-                                .with(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES)
-                                .readValue(body);
+                        T decoded = strictResponseReader(mapper, type).readValue(body);
                         if (decoded == null) {
                             throw new StoredIdempotencyException("null stored idempotency response");
                         }
@@ -112,6 +109,14 @@ public class IdempotencyService {
                     }
                 },
                 principal, key);
+    }
+
+    // Replays and offline receipt inspection must agree on the stored JSON contract.
+    static ObjectReader strictResponseReader(ObjectMapper mapper, Class<?> type) {
+        return mapper.readerFor(type)
+                .with(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+                .with(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                .with(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES);
     }
 
     private String toJson(Object o) {
