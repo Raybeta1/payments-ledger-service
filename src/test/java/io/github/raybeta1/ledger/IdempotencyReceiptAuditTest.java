@@ -41,6 +41,37 @@ class IdempotencyReceiptAuditTest extends IntegrationTest {
         });
     }
 
+    @Test
+    void incompleteDigestMismatchAndMalformedReceiptsAreDisjointAndRemainUnmodified() {
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            String principal = uniqueUser("audit-fixtures");
+            jdbc.update("""
+                    insert into idempotency_keys (principal, idem_key, request_hash, status_code, response_body, response_digest)
+                    values (?, 'incomplete', ?, null, null, null),
+                           (?, 'mismatch', ?, 201, '{}', ?),
+                           (?, 'malformed', ?, 201, '{', null)
+                    """, principal, "a".repeat(64), principal, "b".repeat(64), "0".repeat(64),
+                    principal, "c".repeat(64));
+
+            var after = audit.verify();
+            assertThat(after.total()).isEqualTo(before.total() + 3);
+            assertThat(after.incomplete()).isEqualTo(before.incomplete() + 1);
+            assertThat(after.digestMismatches()).isEqualTo(before.digestMismatches() + 1);
+            assertThat(after.invalidReceipts()).isEqualTo(before.invalidReceipts() + 1);
+            assertThat(after.legacyReadable()).isEqualTo(before.legacyReadable());
+            assertThat(after.verifiedDigests()).isEqualTo(before.verifiedDigests());
+            assertThat(after.storageConsistent()).isFalse();
+            assertThat(after.total()).isEqualTo(after.incomplete() + after.digestMismatches()
+                    + after.invalidReceipts() + after.legacyReadable() + after.verifiedDigests());
+            assertThat(audit.verify()).isEqualTo(after);
+            assertThat(jdbc.queryForObject(
+                    "select response_body from idempotency_keys where principal = ? and idem_key = 'malformed'",
+                    String.class, principal)).isEqualTo("{");
+        });
+    }
+
     private TransactionTemplate snapshot() {
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
