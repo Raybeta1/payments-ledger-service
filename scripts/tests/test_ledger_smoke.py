@@ -98,7 +98,10 @@ elif path == "/api/admin/ledger/idempotency":
         result["total"] = 3
 elif path == "/api/admin/ledger/settlements":
     result = {"recordsConsistent": scenario != "bad-settlement-audit",
-              "settled": 0 if scenario == "empty-settlement-audit" else 1}
+              "settled": 0 if scenario == "empty-settlement-audit" else 1,
+              "pendingWithProcessedMarkers": 1 if scenario == "pending-processed-marker" else 0}
+    if scenario == "missing-processed-marker-count":
+        del result["pendingWithProcessedMarkers"]
 else:
     raise AssertionError(path)
 print(json.dumps(result))
@@ -224,7 +227,8 @@ class LedgerSmokeTest(unittest.TestCase):
         self.assertEqual(requests[-1], "/api/admin/ledger/settlements")
 
     def test_settlement_record_audit_disagrees_after_status_success(self):
-        for scenario in ("bad-settlement-audit", "empty-settlement-audit"):
+        for scenario in ("bad-settlement-audit", "empty-settlement-audit",
+                         "pending-processed-marker", "missing-processed-marker-count"):
             with self.subTest(scenario=scenario):
                 result, requests = self.run_smoke(scenario, "--wait-settlement")
                 self.assertNotEqual(result.returncode, 0)
