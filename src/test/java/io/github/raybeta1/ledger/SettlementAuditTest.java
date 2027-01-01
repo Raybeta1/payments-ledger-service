@@ -3,6 +3,12 @@ package io.github.raybeta1.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.raybeta1.ledger.web.SettlementAuditController;
+import io.github.raybeta1.ledger.settlement.SettlementService;
+import io.github.raybeta1.ledger.settlement.PermanentSettlementException;
+import io.github.raybeta1.ledger.transfer.TransferKind;
+import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import java.time.Instant;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class SettlementAuditTest extends IntegrationTest {
     @Autowired SettlementAuditController audit;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired SettlementService settlement;
 
     @Test
     void separatesStoredStatusesAndMeasuresAgeOnlyForPostedTransfers() {
@@ -128,6 +135,26 @@ class SettlementAuditTest extends IntegrationTest {
                 values (?, 'Transfer', ?, 'TransferPosted', '{}')
                 """, event, transfer);
         jdbc.update("insert into processed_events (consumer, event_id) values (?, ?)", consumer, event);
+    }
+
+    @Test
+    void realPendingMarkerBlocksAlternateSettlementAndLeavesExistingRecordsIntact() {
+        String owner = token(uniqueUser("marker-recovery"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            UUID pending = insert(from, to, "POSTED", 120);
+            insertEnvelopeMarker(pending, "settlement");
+            var event = new TransferPostedEvent(UUID.randomUUID(), pending, TransferKind.TRANSFER,
+                    from, to, 1, "USD", Instant.now());
+            assertThatThrownBy(() -> settlement.settle(event))
+                    .isInstanceOf(PermanentSettlementException.class).hasMessageContaining("another processed envelope");
+            assertThat(status(pending)).isEqualTo("POSTED");
+            assertThat(jdbc.queryForObject("select count(*) from settlements where transfer_id = ?", Long.class, pending))
+                    .isZero();
+            // The failed attempt's newly inserted marker is rolled back with this fixture.
+            assertThat(audit.verify().pendingWithProcessedMarkers()).isPositive();
+        });
     }
 
     @Test
