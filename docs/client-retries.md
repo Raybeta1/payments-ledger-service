@@ -41,3 +41,17 @@ Avoid submitting another payment to check whether the first one settled.
 
 Treat the full problem type as part of the response contract. The same HTTP
 status (for example 422) can require different client behavior.
+
+### Receipt storage inspection
+
+Administrators can read `GET /api/admin/ledger/idempotency` to inspect all
+committed response rows without replaying a request or exposing its keys,
+hashes, or bodies. The report categorizes each row once: incomplete (missing
+body or unexpected status), digest mismatch, invalid receipt shape, readable
+legacy receipt without a digest, or verified digest plus readable receipt.
+`storageConsistent` requires all three error categories to be zero. A positive
+`legacyReadable` count is not proof of integrity: historical rows lack a
+digest. This is a storage diagnostic, not verification of the original request,
+durable transfer, or settlement status. Those are separate checks. The scan
+reads the entire retained idempotency table; run it as an operational diagnostic,
+not on every client request.
