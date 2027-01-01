@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class SettlementService {
 
-    static final String CONSUMER = "settlement";
+    public static final String CONSUMER = "settlement";
     private static final Logger log = LoggerFactory.getLogger(SettlementService.class);
 
     private final JdbcTemplate jdbc;
@@ -66,6 +66,7 @@ public class SettlementService {
             return false;
         }
         requireNoExistingSettlement(t);
+        requireNoOtherProcessedEnvelope(t, event.eventId());
         String ref = gateway.settle(event);
         if (ref == null || ref.isBlank() || ref.length() > 64 || ref.indexOf(0) >= 0) {
             // Do not turn an unusable external result into a successful local settlement.
@@ -99,6 +100,20 @@ public class SettlementService {
         }
     }
 
+    private void requireNoOtherProcessedEnvelope(Transfer t, UUID eventId) {
+        Boolean processed = jdbc.queryForObject("""
+                select exists (
+                    select 1 from outbox_events e
+                    join processed_events p on p.event_id = e.id and p.consumer = ?
+                    where e.aggregate_type = 'Transfer' and e.event_type = 'TransferPosted'
+                      and e.aggregate_id = ? and e.id <> ?
+                )
+                """, Boolean.class, CONSUMER, t.getId(), eventId);
+        if (Boolean.TRUE.equals(processed)) {
+            throw new PermanentSettlementException("pending transfer has another processed envelope " + t.getId());
+        }
+    }
+
     /** Called for events that landed in the dead-letter topic. */
     @Transactional
     public void markFailed(TransferPostedEvent event) {
@@ -115,6 +130,7 @@ public class SettlementService {
             if (Boolean.TRUE.equals(processed)) {
                 throw new PermanentSettlementException("pending transfer has an existing processed marker " + t.getId());
             }
+            requireNoOtherProcessedEnvelope(t, event.eventId());
         }
         if (t.markSettlementFailed()) {
             CommitCounters.incrementAfterCommit(failed);
