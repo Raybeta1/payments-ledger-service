@@ -6,6 +6,8 @@ import io.github.raybeta1.ledger.idempotency.IdempotencyReceiptAudit;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpMethod;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -70,6 +72,20 @@ class IdempotencyReceiptAuditTest extends IntegrationTest {
                     "select response_body from idempotency_keys where principal = ? and idem_key = 'malformed'",
                     String.class, principal)).isEqualTo("{");
         });
+    }
+
+    @Test
+    void receiptAuditIsAdministratorOnlyAndReturnsNoKeysHashesOrBodies() {
+        String path = "/api/admin/ledger/idempotency";
+        assertThat(call(HttpMethod.GET, path, null, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(call(HttpMethod.GET, path, token(uniqueUser("receipt-reader")), null, null).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var response = call(HttpMethod.GET, path, adminToken(), null, null);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().keySet()).containsExactlyInAnyOrder("total", "incomplete", "digestMismatches",
+                "invalidReceipts", "legacyReadable", "verifiedDigests", "storageConsistent");
+        assertThat(response.getBody().get("total")).isInstanceOf(Number.class);
+        assertThat(response.getBody().get("storageConsistent")).isInstanceOf(Boolean.class);
     }
 
     private TransactionTemplate snapshot() {
