@@ -52,14 +52,14 @@ public class SettlementService {
         int fresh = jdbc.update(
                 "insert into processed_events (consumer, event_id) values (?, ?) on conflict do nothing",
                 CONSUMER, event.eventId());
-        if (fresh == 0) {
-            duplicates.increment();
-            log.debug("duplicate event {} skipped", event.eventId());
-            return false;
-        }
         Transfer t = transfers.findByIdForUpdate(event.transferId())
                 .orElseThrow(() -> new PermanentSettlementException("unknown transfer " + event.transferId()));
         requireMatchingPosting(t, event);
+        if (fresh == 0 && t.getStatus() == TransferStatus.POSTED) {
+            // A committed deduplication marker cannot coexist with a pending
+            // transfer in the healthy atomic write path. Do not call the rail.
+            throw new PermanentSettlementException("pending transfer has an existing processed marker " + t.getId());
+        }
         if (t.getStatus() != TransferStatus.POSTED) {
             // A different event ID can still refer to a transfer that is already terminal.
             duplicates.increment();
