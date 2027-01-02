@@ -161,6 +161,16 @@ class SettlementListenerTest {
         verify(settlement).markFailed(event);
     }
 
+    @Test
+    void parserFailureDoesNotExposePayloadInExceptionChain() {
+        String sensitive = "private-financial-payload";
+        assertThatThrownBy(() -> listener.onTransferPosted(record("posted", "{\"amount\":\"" + sensitive + "\"}")))
+                .isInstanceOf(PermanentSettlementException.class)
+                .hasMessage("malformed event at offset 42")
+                .hasNoCause();
+        verifyNoInteractions(settlement);
+    }
+
     private ConsumerRecord<String, String> record(String topic, TransferPostedEvent event, String payload) {
         return new ConsumerRecord<>(topic, 0, 42L, event.transferId().toString(), payload);
     }

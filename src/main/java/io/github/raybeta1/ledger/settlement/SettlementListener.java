@@ -65,7 +65,9 @@ public class SettlementListener {
         try {
             event = mapper.readValue(record.value(), TransferPostedEvent.class);
         } catch (JsonProcessingException e) {
-            throw new PermanentSettlementException("malformed event at offset " + record.offset(), e);
+            // Kafka error handling can copy exception details into logs and DLT headers.
+            // Parser errors may contain the original financial data.
+            throw new PermanentSettlementException("malformed event at offset " + record.offset());
         }
 
         if (event == null || event.eventId() == null || event.transferId() == null) {
