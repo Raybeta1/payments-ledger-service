@@ -25,15 +25,20 @@ do not sum them across relay instances.
 The relay waits up to ten seconds for Kafka acknowledgements per batch
 after issuing the sends. This does not include producer time spent admitting
 the sends. If a wait times out, the batch remains pending and a later poll
-can retry it; Kafka may already have acknowledged some of its events.
+can retry it; Kafka may already have acknowledged some of its events. A relay
+interrupted during submission stops issuing the remaining sends and leaves the
+batch pending rather than recording publication after the interrupt.
 
 If `ledger.outbox.poll.failures` keeps rising, check the application log
-for the specific database or Kafka error. This counter increments once per
+for the failure type, then inspect broker connectivity, database health and
+backlog age. The relay intentionally does not log arbitrary exception text. This counter increments once per
 failed scheduled poll, not once per unpublished event. A full poll drains at
 most ten batches before yielding; a large backlog can take several polls
 to clear even after the underlying failure is resolved.
 
 If dead-letter publication fails, the consumer treats recovery as failed.
+Check `ledger_settlement_dlt_publish_failures_total` for source-to-DLT
+publication failures; this is distinct from failures consuming an existing DLT record.
 Check the health of the broker and the dead-letter topic before assuming
 there is a DLT record for the source event.
 
@@ -56,8 +61,9 @@ including while an envelope is awaiting publication.
 A repeated Kafka delivery of the same envelope is not a duplicate database
 row. A published row does not establish that a consumer has processed the
 event. This check assumes the current no-retention-deletion model, checks retained payload identity and financial fields but does not inspect broker
-contents, contact an external gateway, or repair or republish rows. The timestamp
-is required but not compared across Java and PostgreSQL timestamp precisions.
+contents, contact an external gateway, or repair or republish rows. The posting timestamp
+must match the stored transfer creation time, allowing differences strictly below
+one microsecond for PostgreSQL timestamp precision.
 Investigate discrepancies before attempting any manual recovery. It is an
 on-demand administrative scan, not a high-frequency health probe.
 
@@ -76,7 +82,8 @@ that may have reset.
 | `missingRecords` | Transfers marked settled without their settlement row. |
 | `unexpectedRecords` | Settlement rows linked to transfers not marked settled. |
 | `timestampMismatches` | Settled transfers without a settlement timestamp, disagreements between the two stored timestamps, or a non-settled transfer with a settlement timestamp. |
-| `recordsConsistent` | All four diagnostic discrepancy counts are zero. |
+| `pendingWithProcessedMarkers` | Distinct pending transfers with a committed settlement-consumer marker for a retained envelope. |
+| `recordsConsistent` | All five diagnostic discrepancy counts are zero. |
 
 These checks do not contact the gateway, prove that an external payment settled,
 or repair discrepancies. A terminal failure can have consistent records.
@@ -142,6 +149,15 @@ original posting intact. Run them together locally with Docker available:
 
 
 ### Invalid or mismatched envelopes
+
+The Kafka record key must equal the canonical transfer ID in the payload.
+If `event-id` or `event-type` headers are supplied, each must appear exactly
+once and match the payload ID or `TransferPosted` type respectively. Records
+without those optional headers can still be read. A mismatch is a permanent
+envelope error on either topic; the DLT consumer does not change transfer
+state. These checks detect inconsistent routing and metadata, not forgery.
+`ledger_settlement_source_invalid_total` counts rejected source envelopes,
+not valid envelopes whose gateway or database processing failed.
 
 A syntactically valid event can still contain a wrong amount, currency, kind,
 or account identifier. The settlement service compares these fields against
