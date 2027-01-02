@@ -47,13 +47,15 @@ class KafkaRecoveryTest {
         var meters = new SimpleMeterRegistry();
         try {
             var failures = meters.counter("ledger.settlement.dlt.recovery.failures");
-            var recoverer = KafkaConfig.retainFailedDeadLetter("posted", publisher, failures);
+            var recoverer = KafkaConfig.retainFailedDeadLetter("posted", publisher, failures,
+                    meters.counter("ledger.settlement.dlt.publish.failures"));
             var record = new ConsumerRecord<>("posted.DLT", 0, 42L, "key", "value");
             var cause = new IllegalStateException("database unavailable");
             assertThatThrownBy(() -> recoverer.accept(record, null, cause))
                     .isInstanceOf(IllegalStateException.class).hasCause(cause);
             verifyNoInteractions(publisher);
             assertThat(failures.count()).isEqualTo(1);
+            assertThat(meters.get("ledger.settlement.dlt.publish.failures").counter().count()).isZero();
         } finally {
             meters.close();
         }
@@ -65,13 +67,15 @@ class KafkaRecoveryTest {
         var meters = new SimpleMeterRegistry();
         try {
             var failures = meters.counter("ledger.settlement.dlt.recovery.failures");
-            var recoverer = KafkaConfig.retainFailedDeadLetter("posted", publisher, failures);
+            var recoverer = KafkaConfig.retainFailedDeadLetter("posted", publisher, failures,
+                    meters.counter("ledger.settlement.dlt.publish.failures"));
             var record = new ConsumerRecord<>("posted", 2, 42L, "key", "value");
             var original = new IllegalArgumentException("invalid event");
             var failedPublish = new IllegalStateException("broker unavailable");
             doThrow(failedPublish).when(publisher).accept(record, null, original);
             assertThatThrownBy(() -> recoverer.accept(record, null, original)).isSameAs(failedPublish);
             assertThat(failures.count()).isZero();
+            assertThat(meters.get("ledger.settlement.dlt.publish.failures").counter().count()).isEqualTo(1);
         } finally {
             meters.close();
         }
@@ -83,12 +87,14 @@ class KafkaRecoveryTest {
         var meters = new SimpleMeterRegistry();
         try {
             var failures = meters.counter("ledger.settlement.dlt.recovery.failures");
-            var recoverer = KafkaConfig.retainFailedDeadLetter("posted", publisher, failures);
+            var recoverer = KafkaConfig.retainFailedDeadLetter("posted", publisher, failures,
+                    meters.counter("ledger.settlement.dlt.publish.failures"));
             var record = new ConsumerRecord<>("posted", 2, 42L, "key", "value");
             var cause = new IllegalArgumentException("invalid event");
             recoverer.accept(record, null, cause);
             verify(publisher).accept(record, null, cause);
             assertThat(failures.count()).isZero();
+            assertThat(meters.get("ledger.settlement.dlt.publish.failures").counter().count()).isZero();
         } finally {
             meters.close();
         }

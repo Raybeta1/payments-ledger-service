@@ -38,7 +38,8 @@ public class KafkaConfig {
         var publisher = new DeadLetterPublishingRecoverer(template,
                 (record, ex) -> new TopicPartition(props.outbox().topic() + ".DLT", -1));
         var recoverer = retainFailedDeadLetter(props.outbox().topic(), publisher,
-                Counter.builder("ledger.settlement.dlt.recovery.failures").register(meters));
+                Counter.builder("ledger.settlement.dlt.recovery.failures").register(meters),
+                Counter.builder("ledger.settlement.dlt.publish.failures").register(meters));
         var s = props.settlement();
         var backoff = new ExponentialBackOffWithMaxRetries(s.maxRetries());
         backoff.setInitialInterval(s.initialBackoff().toMillis());
@@ -61,7 +62,7 @@ public class KafkaConfig {
     }
 
     static ConsumerAwareRecordRecoverer retainFailedDeadLetter(String sourceTopic,
-            ConsumerAwareRecordRecoverer publisher, Counter failures) {
+            ConsumerAwareRecordRecoverer publisher, Counter failures, Counter publishFailures) {
         return (record, consumer, ex) -> {
             if (!sourceTopic.equals(record.topic())) {
                 // A DLT processing failure (for example a database outage) must remain
@@ -70,7 +71,12 @@ public class KafkaConfig {
                 failures.increment();
                 throw new IllegalStateException("dead-letter recovery must retry the original offset", ex);
             }
-            publisher.accept(record, consumer, ex);
+            try {
+                publisher.accept(record, consumer, ex);
+            } catch (RuntimeException failure) {
+                publishFailures.increment();
+                throw failure;
+            }
         };
     }
 }
