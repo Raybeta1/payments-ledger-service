@@ -15,6 +15,8 @@ import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
+import io.github.raybeta1.ledger.outbox.OutboxRelay;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
@@ -105,6 +107,32 @@ class SettlementListenerTest {
         }
         verifyNoInteractions(settlement);
         assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(2);
+    }
+
+    @Test
+    void suppliedEventIdMustMatchPayloadAndBeUnique() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
+                UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+        String payload = mapper.writeValueAsString(event);
+        byte[] correct = event.eventId().toString().getBytes(StandardCharsets.UTF_8);
+        for (byte[][] values : new byte[][][] {{null}, {new byte[0]}, {new byte[] {(byte) 0xff}},
+                {UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8)}, {correct, correct}}) {
+            var source = record("posted", event, payload);
+            var dead = record("posted.DLT", event, payload);
+            for (byte[] value : values) {
+                source.headers().add(OutboxRelay.EVENT_ID_HEADER, value);
+                dead.headers().add(OutboxRelay.EVENT_ID_HEADER, value);
+            }
+            assertThatThrownBy(() -> listener.onTransferPosted(source))
+                    .isInstanceOf(PermanentSettlementException.class).hasMessageContaining("event-id");
+            listener.onDeadLetter(dead);
+        }
+        verifyNoInteractions(settlement);
+        assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(5);
+        var source = record("posted", event, payload);
+        source.headers().add(OutboxRelay.EVENT_ID_HEADER, correct);
+        listener.onTransferPosted(source);
+        verify(settlement).settle(event);
     }
 
     private ConsumerRecord<String, String> record(String topic, TransferPostedEvent event, String payload) {

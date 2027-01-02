@@ -3,6 +3,9 @@ package io.github.raybeta1.ledger.settlement;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import io.github.raybeta1.ledger.outbox.OutboxRelay;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -77,6 +80,19 @@ public class SettlementListener {
         if (!event.transferId().toString().equals(record.key())) {
             throw new PermanentSettlementException("transfer key mismatch at offset " + record.offset());
         }
+        requireHeader(record, OutboxRelay.EVENT_ID_HEADER, event.eventId().toString());
         return event;
+    }
+
+    /** Legacy or manually replayed records may omit metadata; supplied metadata must be unambiguous. */
+    private static void requireHeader(ConsumerRecord<String, String> record, String name, String expected) {
+        var headers = record.headers().headers(name).iterator();
+        if (!headers.hasNext()) {
+            return;
+        }
+        if (!Arrays.equals(headers.next().value(), expected.getBytes(StandardCharsets.UTF_8))
+                || headers.hasNext()) {
+            throw new PermanentSettlementException("invalid " + name + " header at offset " + record.offset());
+        }
     }
 }
