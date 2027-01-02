@@ -188,9 +188,36 @@ class OutboxAuditTest extends IntegrationTest {
         assertThat(after.recordsConsistent()).isTrue();
     }
 
+    @Test
+    void timestampAuditAllowsStorageRoundingButDetectsWrongPostingTime() {
+        String owner = token(uniqueUser("outbox-time"));
+        UUID from = openAccount(owner), to = openAccount(owner);
+        snapshot().executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            var before = audit.verify();
+            UUID transfer = transferFixture(from, to, "TRANSFER");
+            insertMatching(transfer, from, to, TransferKind.TRANSFER, true);
+            var created = jdbc.queryForObject("select created_at from transfers where id = ?",
+                    java.time.OffsetDateTime.class, transfer).toInstant();
+            String original = jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?",
+                    String.class, transfer);
+            for (long nanos : new long[] {-999, 999, -1_000, 1_000, 1_000_000_000}) {
+                jdbc.update("""
+                        update outbox_events set payload =
+                            jsonb_set(cast(? as jsonb), '{occurredAt}', to_jsonb(cast(? as text)))::text
+                        where aggregate_id = ?
+                        """, original, created.plusNanos(nanos).toString(), transfer);
+                assertThat(audit.verify().payloadMismatches())
+                        .isEqualTo(before.payloadMismatches() + (Math.abs(nanos) >= 1_000 ? 1 : 0));
+            }
+        });
+    }
+
     private void insertMatching(UUID transfer, UUID from, UUID to, TransferKind kind, boolean published) {
         UUID eventId = UUID.randomUUID();
-        var event = new TransferPostedEvent(eventId, transfer, kind, from, to, 1, "USD", Instant.EPOCH);
+        var created = jdbc.queryForObject("select created_at from transfers where id = ?",
+                java.time.OffsetDateTime.class, transfer).toInstant();
+        var event = new TransferPostedEvent(eventId, transfer, kind, from, to, 1, "USD", created);
         String payload;
         try {
             payload = mapper.writeValueAsString(event);
