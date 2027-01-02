@@ -30,6 +30,7 @@ public class SettlementListener {
 
     private static final Logger log = LoggerFactory.getLogger(SettlementListener.class);
     private final Counter invalidDeadLetters;
+    private final Counter invalidSourceRecords;
     private final SettlementService settlement;
     private final ObjectMapper mapper;
 
@@ -37,11 +38,19 @@ public class SettlementListener {
         this.settlement = settlement;
         this.mapper = mapper;
         this.invalidDeadLetters = Counter.builder("ledger.settlement.dlt.invalid").register(meters);
+        this.invalidSourceRecords = Counter.builder("ledger.settlement.source.invalid").register(meters);
     }
 
     @KafkaListener(id = LISTENER_ID, groupId = "settlement", topics = "${ledger.outbox.topic}")
     public void onTransferPosted(ConsumerRecord<String, String> record) {
-        settlement.settle(parse(record));
+        TransferPostedEvent event;
+        try {
+            event = parse(record);
+        } catch (PermanentSettlementException e) {
+            invalidSourceRecords.increment();
+            throw e;
+        }
+        settlement.settle(event);
     }
 
     @KafkaListener(id = DLT_LISTENER_ID, groupId = "settlement-dlt", topics = "${ledger.outbox.topic}.DLT")

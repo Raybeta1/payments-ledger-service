@@ -45,6 +45,7 @@ class SettlementListenerTest {
         assertThatCode(() -> listener.onDeadLetter(record("posted.DLT", payload)))
                 .doesNotThrowAnyException();
         verifyNoInteractions(settlement);
+        assertThat(meters.get("ledger.settlement.source.invalid").counter().count()).isEqualTo(1);
         assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(1);
     }
 
@@ -169,6 +170,17 @@ class SettlementListenerTest {
                 .hasMessage("malformed event at offset 42")
                 .hasNoCause();
         verifyNoInteractions(settlement);
+    }
+
+    @Test
+    void gatewayOrPostingFailureIsNotCountedAsMalformedSourceRecord() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
+                UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+        var failure = new PermanentSettlementException("posting mismatch");
+        doThrow(failure).when(settlement).settle(event);
+        assertThatThrownBy(() -> listener.onTransferPosted(record("posted", event, mapper.writeValueAsString(event))))
+                .isSameAs(failure);
+        assertThat(meters.get("ledger.settlement.source.invalid").counter().count()).isZero();
     }
 
     private ConsumerRecord<String, String> record(String topic, TransferPostedEvent event, String payload) {
