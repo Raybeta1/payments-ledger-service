@@ -229,6 +229,30 @@ class SettlementTest extends IntegrationTest {
     }
 
     @Test
+    void deadLetterWithWrongKeyCannotFailPendingTransfer() throws Exception {
+        UUID[] p = fundedPair(1_000);
+        var consumer = registry.getListenerContainer(SettlementListener.LISTENER_ID);
+        consumer.stop();
+        UUID id;
+        try {
+            id = post(p[0], p[1], 70);
+            String payload = jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?",
+                    String.class, id);
+            var dead = meters.get("ledger.settlement.dlt.invalid").counter();
+            double before = dead.count();
+            kafka.send("ledger.transfers.posted.DLT", UUID.randomUUID().toString(), payload).get();
+            await().atMost(Duration.ofSeconds(20)).until(() -> dead.count() > before);
+            assertThat(status(id)).isEqualTo("POSTED");
+            assertThat(settlementCount(id)).isZero();
+            assertThat(gateway.attempts).doesNotContainKey(id);
+        } finally {
+            consumer.start();
+        }
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
+        assertThat(settlementCount(id)).isEqualTo(1);
+    }
+
+    @Test
     void consumerStoppedMidBatchResumesWithoutLosingEvents() throws Exception {
         final int n = 150;
         UUID[] p = fundedPair(1_000_000);
