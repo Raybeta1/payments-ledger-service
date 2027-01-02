@@ -15,7 +15,7 @@ public interface OutboxRepository extends JpaRepository<OutboxEvent, UUID> {
     @Query(value = """
             select * from outbox_events
             where published_at is null
-            order by created_at
+            order by created_at, id
             limit :limit
             for update skip locked
             """, nativeQuery = true)
