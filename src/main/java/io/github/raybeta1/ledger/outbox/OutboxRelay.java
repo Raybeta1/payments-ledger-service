@@ -74,7 +74,8 @@ public class OutboxRelay {
             }
         } catch (RuntimeException e) {
             failedPolls.increment();
-            log.warn("outbox relay failed, will retry: {}", e.toString());
+            log.warn("outbox relay failed, will retry ({}); inspect broker and database health",
+                    e.getClass().getSimpleName());
         }
     }
 

@@ -150,6 +150,32 @@ class OutboxRelayTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void scheduledFailureLogsTypeNotExceptionPayload() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var meters = new SimpleMeterRegistry();
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(OutboxRelay.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var relay = spy(new OutboxRelay(repository, kafka, mock(TransactionTemplate.class),
+                    new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null), meters));
+            doThrow(new IllegalStateException("private-event-payload")).when(relay).relayBatch();
+            relay.poll();
+            assertThat(appender.list).hasSize(1);
+            assertThat(appender.list.getFirst().getFormattedMessage())
+                    .contains("IllegalStateException").doesNotContain("private-event-payload");
+            assertThat(appender.list.getFirst().getThrowableProxy()).isNull();
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+            meters.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void interruptedPublishWaitRetainsTheSignalAndLeavesTheRowUnpublished() {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
