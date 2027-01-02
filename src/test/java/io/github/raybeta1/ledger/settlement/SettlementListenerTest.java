@@ -63,7 +63,7 @@ class SettlementListenerTest {
         var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
                 UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
         doThrow(new PermanentSettlementException("unknown transfer")).when(settlement).markFailed(event);
-        assertThatCode(() -> listener.onDeadLetter(record("posted.DLT", mapper.writeValueAsString(event))))
+        assertThatCode(() -> listener.onDeadLetter(record("posted.DLT", event, mapper.writeValueAsString(event))))
                 .doesNotThrowAnyException();
         assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(1);
     }
@@ -75,7 +75,7 @@ class SettlementListenerTest {
         var failure = new org.springframework.dao.DataAccessResourceFailureException("database unavailable");
         doThrow(failure).when(settlement).markFailed(event);
         String payload = mapper.writeValueAsString(event);
-        assertThatThrownBy(() -> listener.onDeadLetter(record("posted.DLT", payload))).isSameAs(failure);
+        assertThatThrownBy(() -> listener.onDeadLetter(record("posted.DLT", event, payload))).isSameAs(failure);
         assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isZero();
     }
 
@@ -85,12 +85,30 @@ class SettlementListenerTest {
                 UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
         String payload = mapper.writeValueAsString(event);
 
-        listener.onTransferPosted(record("posted", payload));
-        listener.onDeadLetter(record("posted.DLT", payload));
+        listener.onTransferPosted(record("posted", event, payload));
+        listener.onDeadLetter(record("posted.DLT", event, payload));
 
         verify(settlement).settle(argThat(received -> received.equals(event)));
         verify(settlement).markFailed(event);
         assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isZero();
+    }
+
+    @Test
+    void wrongOrMissingTransferKeyCannotDispatchToEitherConsumer() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
+                UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+        String payload = mapper.writeValueAsString(event);
+        for (String key : new String[] {null, UUID.randomUUID().toString()}) {
+            assertThatThrownBy(() -> listener.onTransferPosted(new ConsumerRecord<>("posted", 0, 42, key, payload)))
+                    .isInstanceOf(PermanentSettlementException.class).hasMessageContaining("transfer key mismatch");
+            listener.onDeadLetter(new ConsumerRecord<>("posted.DLT", 0, 42, key, payload));
+        }
+        verifyNoInteractions(settlement);
+        assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(2);
+    }
+
+    private ConsumerRecord<String, String> record(String topic, TransferPostedEvent event, String payload) {
+        return new ConsumerRecord<>(topic, 0, 42L, event.transferId().toString(), payload);
     }
 
     private ConsumerRecord<String, String> record(String topic, String payload) {

@@ -74,6 +74,9 @@ public class SettlementListener {
                 || event.occurredAt() == null) {
             throw new PermanentSettlementException("invalid posting details at offset " + record.offset());
         }
+        if (!event.transferId().toString().equals(record.key())) {
+            throw new PermanentSettlementException("transfer key mismatch at offset " + record.offset());
+        }
         return event;
     }
 }
