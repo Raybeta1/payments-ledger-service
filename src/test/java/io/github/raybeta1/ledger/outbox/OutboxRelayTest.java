@@ -223,6 +223,36 @@ class OutboxRelayTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void interruptAfterFinalAcknowledgementLeavesRowPending() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        var event = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        when(repository.claimBatch(10)).thenReturn(List.of(event));
+        when(kafka.send(any(ProducerRecord.class))).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            return CompletableFuture.completedFuture(null);
+        });
+        var meters = new SimpleMeterRegistry();
+        try {
+            var relay = new OutboxRelay(repository, kafka, tx,
+                    new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null), meters);
+            assertThatThrownBy(relay::relayBatch).hasCauseInstanceOf(InterruptedException.class);
+            assertThat(event.getPublishedAt()).isNull();
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            Thread.interrupted();
+            meters.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void failedKafkaAcknowledgementLeavesTheWholeBatchUnpublished() {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);

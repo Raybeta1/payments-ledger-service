@@ -107,6 +107,10 @@ public class OutboxRelay {
                     throw new IllegalStateException("kafka publish failed", ex);
                 }
             }
+            if (Thread.currentThread().isInterrupted()) {
+                throw new IllegalStateException("interrupted before recording kafka publication",
+                        new InterruptedException());
+            }
             Instant now = Instant.now();
             batch.forEach(e -> e.markPublished(now));
             return batch.size();
