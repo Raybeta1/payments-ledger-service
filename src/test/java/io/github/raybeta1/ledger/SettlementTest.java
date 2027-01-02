@@ -39,6 +39,7 @@ class SettlementTest extends IntegrationTest {
     @Autowired SettlementService settlement;
     @Autowired ObjectMapper mapper;
     @Autowired SettlementAuditController audit;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
 
     private UUID[] fundedPair(long amount) {
         String t = token(uniqueUser("settle"));
@@ -199,6 +200,56 @@ class SettlementTest extends IntegrationTest {
         UUID[] p = fundedPair(1_000);
         UUID id = post(p[0], p[1], 10);
         await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
+    }
+
+    @Test
+    void mismatchedBrokerHeaderReachesDeadLetterWithoutClaimingAnEvent() throws Exception {
+        UUID[] p = fundedPair(1_000);
+        UUID id = post(p[0], p[1], 70);
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
+        UUID injectedId = UUID.randomUUID();
+        var injected = new TransferPostedEvent(injectedId, id, TransferKind.TRANSFER,
+                p[0], p[1], 70, "USD", Instant.now());
+        var source = meters.get("ledger.settlement.source.invalid").counter();
+        var dead = meters.get("ledger.settlement.dlt.invalid").counter();
+        double beforeSource = source.count(), beforeDead = dead.count();
+        var rec = new ProducerRecord<String, String>("ledger.transfers.posted", id.toString(),
+                mapper.writeValueAsString(injected));
+        rec.headers().add(OutboxRelay.EVENT_ID_HEADER,
+                UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8));
+        kafka.send(rec).get();
+        await().atMost(Duration.ofSeconds(20)).until(() ->
+                source.count() > beforeSource && dead.count() > beforeDead);
+        assertThat(jdbc.queryForObject("select count(*) from processed_events where event_id = ?",
+                Long.class, injectedId)).isZero();
+        assertThat(settlementCount(id)).isEqualTo(1);
+        assertThat(gateway.attempts.get(id).get()).isEqualTo(1);
+        UUID next = post(p[0], p[1], 80);
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(next).equals("SETTLED"));
+    }
+
+    @Test
+    void deadLetterWithWrongKeyCannotFailPendingTransfer() throws Exception {
+        UUID[] p = fundedPair(1_000);
+        var consumer = registry.getListenerContainer(SettlementListener.LISTENER_ID);
+        consumer.stop();
+        UUID id;
+        try {
+            id = post(p[0], p[1], 70);
+            String payload = jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?",
+                    String.class, id);
+            var dead = meters.get("ledger.settlement.dlt.invalid").counter();
+            double before = dead.count();
+            kafka.send("ledger.transfers.posted.DLT", UUID.randomUUID().toString(), payload).get();
+            await().atMost(Duration.ofSeconds(20)).until(() -> dead.count() > before);
+            assertThat(status(id)).isEqualTo("POSTED");
+            assertThat(settlementCount(id)).isZero();
+            assertThat(gateway.attempts).doesNotContainKey(id);
+        } finally {
+            consumer.start();
+        }
+        await().atMost(Duration.ofSeconds(20)).until(() -> status(id).equals("SETTLED"));
+        assertThat(settlementCount(id)).isEqualTo(1);
     }
 
     @Test

@@ -26,6 +26,24 @@ class OutboxAgeTest extends IntegrationTest {
         });
     }
 
+    @Test
+    void simultaneousPendingRowsAreClaimedInStableIdOrder() {
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            UUID first = UUID.fromString("00000000-0000-0000-0000-000000000001");
+            UUID second = UUID.fromString("00000000-0000-0000-0000-000000000002");
+            for (UUID id : java.util.List.of(second, first)) {
+                jdbc.update("""
+                        insert into outbox_events
+                            (id, aggregate_type, aggregate_id, event_type, payload, created_at)
+                        values (?, 'Transfer', ?, 'TransferPosted', '{}', '2000-01-01T00:00:00Z')
+                        """, id, UUID.randomUUID());
+            }
+            assertThat(outbox.claimBatch(2)).extracting(io.github.raybeta1.ledger.outbox.OutboxEvent::getId)
+                    .containsExactly(first, second);
+        });
+    }
+
     private void insert(int ageSeconds, boolean published) {
         jdbc.update("""
                 insert into outbox_events

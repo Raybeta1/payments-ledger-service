@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -30,7 +32,7 @@ public class OutboxPayloadAudit {
         return jdbc.query(connection -> {
             var statement = connection.prepareStatement("""
                     select e.id as event_id, e.payload, t.id as transfer_id, t.kind,
-                           t.from_account_id, t.to_account_id, t.amount, t.currency
+                           t.from_account_id, t.to_account_id, t.amount, t.currency, t.created_at
                     from outbox_events e
                     join transfers t on t.id = e.aggregate_id
                     where e.aggregate_type = 'Transfer' and e.event_type = 'TransferPosted'
@@ -56,8 +58,8 @@ public class OutboxPayloadAudit {
             // Never echo a persisted financial payload or its parser exception.
             return false;
         }
-        // The posting timestamp is required but not compared: Java and
-        // PostgreSQL can retain it at different precisions.
+        // The posting and envelope originate from the same instant. PostgreSQL
+        // stores microseconds; do not report sub-microsecond rounding as corruption.
         return event != null
                 && row.getObject("event_id", UUID.class).equals(event.eventId())
                 && row.getObject("transfer_id", UUID.class).equals(event.transferId())
@@ -66,6 +68,8 @@ public class OutboxPayloadAudit {
                 && row.getObject("to_account_id", UUID.class).equals(event.toAccountId())
                 && row.getLong("amount") == event.amount()
                 && row.getString("currency").equals(event.currency())
-                && event.occurredAt() != null;
+                && event.occurredAt() != null
+                && Duration.between(row.getObject("created_at", OffsetDateTime.class).toInstant(),
+                        event.occurredAt()).abs().compareTo(Duration.ofNanos(1_000)) < 0;
     }
 }

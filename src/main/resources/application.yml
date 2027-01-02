@@ -44,6 +44,8 @@ spring:
       properties:
         enable.idempotence: true
         linger.ms: 5
+        # Bound synchronous producer admission (metadata/buffer waits).
+        max.block.ms: 5000
     consumer:
       auto-offset-reset: earliest
       enable-auto-commit: false

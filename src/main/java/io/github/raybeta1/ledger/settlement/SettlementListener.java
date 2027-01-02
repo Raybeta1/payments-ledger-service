@@ -3,6 +3,9 @@ package io.github.raybeta1.ledger.settlement;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.raybeta1.ledger.transfer.TransferPostedEvent;
+import io.github.raybeta1.ledger.outbox.OutboxRelay;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -27,6 +30,7 @@ public class SettlementListener {
 
     private static final Logger log = LoggerFactory.getLogger(SettlementListener.class);
     private final Counter invalidDeadLetters;
+    private final Counter invalidSourceRecords;
     private final SettlementService settlement;
     private final ObjectMapper mapper;
 
@@ -34,11 +38,19 @@ public class SettlementListener {
         this.settlement = settlement;
         this.mapper = mapper;
         this.invalidDeadLetters = Counter.builder("ledger.settlement.dlt.invalid").register(meters);
+        this.invalidSourceRecords = Counter.builder("ledger.settlement.source.invalid").register(meters);
     }
 
     @KafkaListener(id = LISTENER_ID, groupId = "settlement", topics = "${ledger.outbox.topic}")
     public void onTransferPosted(ConsumerRecord<String, String> record) {
-        settlement.settle(parse(record));
+        TransferPostedEvent event;
+        try {
+            event = parse(record);
+        } catch (PermanentSettlementException e) {
+            invalidSourceRecords.increment();
+            throw e;
+        }
+        settlement.settle(event);
     }
 
     @KafkaListener(id = DLT_LISTENER_ID, groupId = "settlement-dlt", topics = "${ledger.outbox.topic}.DLT")
@@ -62,7 +74,9 @@ public class SettlementListener {
         try {
             event = mapper.readValue(record.value(), TransferPostedEvent.class);
         } catch (JsonProcessingException e) {
-            throw new PermanentSettlementException("malformed event at offset " + record.offset(), e);
+            // Kafka error handling can copy exception details into logs and DLT headers.
+            // Parser errors may contain the original financial data.
+            throw new PermanentSettlementException("malformed event at offset " + record.offset());
         }
 
         if (event == null || event.eventId() == null || event.transferId() == null) {
@@ -74,6 +88,23 @@ public class SettlementListener {
                 || event.occurredAt() == null) {
             throw new PermanentSettlementException("invalid posting details at offset " + record.offset());
         }
+        if (!event.transferId().toString().equals(record.key())) {
+            throw new PermanentSettlementException("transfer key mismatch at offset " + record.offset());
+        }
+        requireHeader(record, OutboxRelay.EVENT_ID_HEADER, event.eventId().toString());
+        requireHeader(record, OutboxRelay.EVENT_TYPE_HEADER, TransferPostedEvent.TYPE);
         return event;
+    }
+
+    /** Legacy or manually replayed records may omit metadata; supplied metadata must be unambiguous. */
+    private static void requireHeader(ConsumerRecord<String, String> record, String name, String expected) {
+        var headers = record.headers().headers(name).iterator();
+        if (!headers.hasNext()) {
+            return;
+        }
+        if (!Arrays.equals(headers.next().value(), expected.getBytes(StandardCharsets.UTF_8))
+                || headers.hasNext()) {
+            throw new PermanentSettlementException("invalid " + name + " header at offset " + record.offset());
+        }
     }
 }
