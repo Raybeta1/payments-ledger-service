@@ -23,8 +23,10 @@ is not Kafka consumer lag. Both outbox gauges observe the shared database;
 do not sum them across relay instances.
 
 The relay waits up to ten seconds for Kafka acknowledgements per batch
-after issuing the sends. This does not include producer time spent admitting
-the sends. If a wait times out, the batch remains pending and a later poll
+after issuing the sends. Producer admission has a separate ten-second
+monotonic budget checked before each send, plus Kafka's five-second
+metadata/buffer wait limit per call. A call already in progress can overrun
+the admission budget; this is not a hard end-to-end transaction deadline. If a wait times out, the batch remains pending and a later poll
 can retry it; Kafka may already have acknowledged some of its events. A relay
 interrupted during submission stops issuing the remaining sends and leaves the
 batch pending rather than recording publication after the interrupt.

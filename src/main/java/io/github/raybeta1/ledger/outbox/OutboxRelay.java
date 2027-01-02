@@ -12,6 +12,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +40,7 @@ public class OutboxRelay {
     public static final String EVENT_ID_HEADER = "event-id";
     public static final String EVENT_TYPE_HEADER = "event-type";
     static final int MAX_BATCHES_PER_POLL = 10;
+    private static final long SEND_ADMISSION_NANOS = TimeUnit.SECONDS.toNanos(10);
     private static final long ACK_WAIT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
 
@@ -47,9 +50,17 @@ public class OutboxRelay {
     private final LedgerProperties.Outbox props;
     private final Counter published;
     private final Counter failedPolls;
+    private final LongSupplier ticker;
 
+    @Autowired
     public OutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka, TransactionTemplate tx,
                        LedgerProperties props, MeterRegistry meters) {
+        this(outbox, kafka, tx, props, meters, System::nanoTime);
+    }
+
+    OutboxRelay(OutboxRepository outbox, KafkaTemplate<String, String> kafka, TransactionTemplate tx,
+                LedgerProperties props, MeterRegistry meters, LongSupplier ticker) {
+        this.ticker = ticker;
         this.outbox = outbox;
         this.kafka = kafka;
         this.tx = tx;
@@ -84,10 +95,14 @@ public class OutboxRelay {
         Integer n = tx.execute(status -> {
             List<OutboxEvent> batch = outbox.claimBatch(props.batchSize());
             List<CompletableFuture<SendResult<String, String>>> sends = new ArrayList<>(batch.size());
+            long sendStarted = ticker.getAsLong();
             for (OutboxEvent e : batch) {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new IllegalStateException("interrupted before kafka publish",
                             new InterruptedException());
+                }
+                if (ticker.getAsLong() - sendStarted >= SEND_ADMISSION_NANOS) {
+                    throw new IllegalStateException("kafka send admission budget exhausted");
                 }
                 ProducerRecord<String, String> rec =
                         new ProducerRecord<>(props.topic(), e.getAggregateId().toString(), e.getPayload());
@@ -96,10 +111,10 @@ public class OutboxRelay {
                 sends.add(kafka.send(rec));
             }
             // A single monotonic budget bounds waiting for all acknowledgements, not each send.
-            long waitStarted = System.nanoTime();
+            long waitStarted = ticker.getAsLong();
             for (CompletableFuture<SendResult<String, String>> f : sends) {
                 try {
-                    long remaining = Math.max(0, ACK_WAIT_NANOS - (System.nanoTime() - waitStarted));
+                    long remaining = Math.max(0, ACK_WAIT_NANOS - (ticker.getAsLong() - waitStarted));
                     f.get(remaining, TimeUnit.NANOSECONDS); // acks=all: durable in Kafka before we mark it
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();

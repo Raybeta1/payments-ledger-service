@@ -279,6 +279,40 @@ class OutboxRelayTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void slowProducerAdmissionDoesNotSubmitTheRestOfTheBatch() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        var rows = java.util.stream.IntStream.range(0, 3)
+                .mapToObj(i -> new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}"))
+                .toList();
+        when(repository.claimBatch(10)).thenReturn(rows);
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        when(kafka.send(any(ProducerRecord.class))).thenAnswer(invocation -> {
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(5));
+            return CompletableFuture.completedFuture(null);
+        });
+        var meters = new SimpleMeterRegistry();
+        try {
+            var relay = new OutboxRelay(repository, kafka, tx,
+                    new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null),
+                    meters, clock::get);
+            assertThatThrownBy(relay::relayBatch).hasMessage("kafka send admission budget exhausted");
+            verify(kafka, times(2)).send(any(ProducerRecord.class));
+            assertThat(rows).allSatisfy(row -> assertThat(row.getPublishedAt()).isNull());
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void failedKafkaAcknowledgementLeavesTheWholeBatchUnpublished() {
         var repository = mock(OutboxRepository.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
