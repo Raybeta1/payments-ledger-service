@@ -135,6 +135,32 @@ class SettlementListenerTest {
         verify(settlement).settle(event);
     }
 
+    @Test
+    void suppliedEventTypeMustIdentifyTransferPosted() throws Exception {
+        var event = new TransferPostedEvent(UUID.randomUUID(), UUID.randomUUID(), TransferKind.TRANSFER,
+                UUID.randomUUID(), UUID.randomUUID(), 250, "USD", Instant.EPOCH);
+        String payload = mapper.writeValueAsString(event);
+        byte[] expected = TransferPostedEvent.TYPE.getBytes(StandardCharsets.UTF_8);
+        for (byte[][] values : new byte[][][] {{null}, {"OtherEvent".getBytes(StandardCharsets.UTF_8)},
+                {expected, expected}}) {
+            var source = record("posted", event, payload);
+            var dead = record("posted.DLT", event, payload);
+            for (byte[] value : values) {
+                source.headers().add(OutboxRelay.EVENT_TYPE_HEADER, value);
+                dead.headers().add(OutboxRelay.EVENT_TYPE_HEADER, value);
+            }
+            assertThatThrownBy(() -> listener.onTransferPosted(source))
+                    .isInstanceOf(PermanentSettlementException.class).hasMessageContaining("event-type");
+            listener.onDeadLetter(dead);
+        }
+        verifyNoInteractions(settlement);
+        assertThat(meters.get("ledger.settlement.dlt.invalid").counter().count()).isEqualTo(3);
+        var dead = record("posted.DLT", event, payload);
+        dead.headers().add(OutboxRelay.EVENT_TYPE_HEADER, expected);
+        listener.onDeadLetter(dead);
+        verify(settlement).markFailed(event);
+    }
+
     private ConsumerRecord<String, String> record(String topic, TransferPostedEvent event, String payload) {
         return new ConsumerRecord<>(topic, 0, 42L, event.transferId().toString(), payload);
     }

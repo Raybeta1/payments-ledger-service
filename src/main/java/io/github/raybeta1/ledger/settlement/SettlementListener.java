@@ -81,6 +81,7 @@ public class SettlementListener {
             throw new PermanentSettlementException("transfer key mismatch at offset " + record.offset());
         }
         requireHeader(record, OutboxRelay.EVENT_ID_HEADER, event.eventId().toString());
+        requireHeader(record, OutboxRelay.EVENT_TYPE_HEADER, TransferPostedEvent.TYPE);
         return event;
     }
 
