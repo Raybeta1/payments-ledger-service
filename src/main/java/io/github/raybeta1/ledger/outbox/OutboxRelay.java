@@ -84,6 +84,10 @@ public class OutboxRelay {
             List<OutboxEvent> batch = outbox.claimBatch(props.batchSize());
             List<CompletableFuture<SendResult<String, String>>> sends = new ArrayList<>(batch.size());
             for (OutboxEvent e : batch) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("interrupted before kafka publish",
+                            new InterruptedException());
+                }
                 ProducerRecord<String, String> rec =
                         new ProducerRecord<>(props.topic(), e.getAggregateId().toString(), e.getPayload());
                 rec.headers().add(EVENT_ID_HEADER, e.getId().toString().getBytes(StandardCharsets.UTF_8));

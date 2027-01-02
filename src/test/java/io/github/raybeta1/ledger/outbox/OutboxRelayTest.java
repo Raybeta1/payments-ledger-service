@@ -161,12 +161,17 @@ class OutboxRelayTest {
         };
         var event = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
         when(repository.claimBatch(10)).thenReturn(List.of(event));
-        when(kafka.send(any(ProducerRecord.class))).thenReturn(new CompletableFuture<>());
+        var interrupted = (CompletableFuture<SendResult<String, String>>) mock(CompletableFuture.class);
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(interrupted);
+        try {
+            when(interrupted.get(anyLong(), eq(TimeUnit.NANOSECONDS))).thenThrow(new InterruptedException());
+        } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException impossible) {
+            throw new AssertionError(impossible);
+        }
         var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
         var meters = new SimpleMeterRegistry();
         try {
             var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
-            Thread.currentThread().interrupt();
             try {
                 assertThatThrownBy(relay::relayBatch)
                         .isInstanceOf(IllegalStateException.class)
@@ -178,6 +183,40 @@ class OutboxRelayTest {
                 Thread.interrupted();
             }
         } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void interruptionDuringSubmissionDoesNotSendRemainingClaimedRows() {
+        var repository = mock(OutboxRepository.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var tx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> callback) {
+                return callback.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
+        var first = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        var second = new OutboxEvent(UUID.randomUUID(), "Transfer", UUID.randomUUID(), "TransferPosted", "{}");
+        when(repository.claimBatch(10)).thenReturn(List.of(first, second));
+        when(kafka.send(any(ProducerRecord.class))).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            return CompletableFuture.completedFuture(null);
+        });
+        var settings = new LedgerProperties(null, null, new LedgerProperties.Outbox("posted", 10, true), null);
+        var meters = new SimpleMeterRegistry();
+        try {
+            var relay = new OutboxRelay(repository, kafka, tx, settings, meters);
+            assertThatThrownBy(relay::relayBatch).hasCauseInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(kafka, times(1)).send(any(ProducerRecord.class));
+            assertThat(first.getPublishedAt()).isNull();
+            assertThat(second.getPublishedAt()).isNull();
+            assertThat(meters.get("ledger.outbox.published").counter().count()).isZero();
+        } finally {
+            Thread.interrupted();
             meters.close();
         }
     }
